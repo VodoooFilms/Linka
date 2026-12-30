@@ -1,0 +1,24 @@
+# macOS / Swift
+macos/.build/
+macos/.swiftpm/
+*.xcuserstate
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.keystore
+
+# Local secrets & stores
+linka-store.json
+*.jks
+
+# OS noise
+.DS_Store
+/.qa/
+
+android/.kotlin/
+rust/target/
+*.apk
+*.zip

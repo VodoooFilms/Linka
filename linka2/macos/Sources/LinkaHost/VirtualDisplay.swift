@@ -1,0 +1,119 @@
+import CoreGraphics
+import CVirtualDisplay
+import Foundation
+
+/// An extra desktop created with CoreGraphics' CGVirtualDisplay (Mode 1).
+/// Exists while this object lives; the OS removes it when we go away.
+public final class VirtualDisplay {
+    public let displayID: CGDirectDisplayID
+    private let display: CGVirtualDisplay
+    public let maxPixels: Int
+    private var registered = false
+    public static func orientations(width: Int, height: Int) -> [CGSize] {
+        let first = CGSize(width: width, height: height)
+        return width == height ? [first] : [first, CGSize(width: height, height: width)]
+    }
+
+    // Before the first mode is registered the new object may have no topology.
+    // Only its own settings can bootstrap it. Global transactions always need
+    // a non-mirrored target, even on first activation.
+    public static func canRegister(primary: Bool, online: Bool, mirrored: Bool, registered: Bool) -> Bool {
+        !primary && (!mirrored || (!online && !registered))
+    }
+
+    public init?(name: String, serial: UInt32, sizeMillimeters: CGSize, maxPixels: Int) {
+        let desc = CGVirtualDisplayDescriptor()
+        desc.queue = DispatchQueue(label: "linka.virtual-display")
+        desc.name = name
+        desc.maxPixelsWide = UInt32(maxPixels)
+        desc.maxPixelsHigh = UInt32(maxPixels)
+        desc.sizeInMillimeters = sizeMillimeters
+        desc.vendorID = 0x4C4B // "LK"
+        desc.productID = 0x0002
+        desc.serialNum = serial
+        desc.redPrimary = CGPoint(x: 0.64, y: 0.33)
+        desc.greenPrimary = CGPoint(x: 0.30, y: 0.60)
+        desc.bluePrimary = CGPoint(x: 0.15, y: 0.06)
+        desc.whitePoint = CGPoint(x: 0.3127, y: 0.3290)
+        desc.terminationHandler = { _, _ in Log.info("virtual display terminated by the system") }
+        guard let d = CGVirtualDisplay(descriptor: desc), d.displayID != 0 else { return nil }
+        display = d
+        displayID = d.displayID
+        self.maxPixels = maxPixels
+    }
+
+    /// Register both axes once. Rotation selects a mode on this display only.
+    public func apply(pixelWidth: Int, pixelHeight: Int, hidpi: Bool, refreshHz: Double) -> Bool {
+        guard max(pixelWidth, pixelHeight) <= maxPixels else { return false }
+        let scale = hidpi ? 2 : 1
+        let pointsW = pixelWidth / scale, pointsH = pixelHeight / scale
+        let online = CGDisplayIsOnline(displayID) != 0
+        let mirrored = CGDisplayIsInMirrorSet(displayID) != 0
+        Log.event("Virtual mode request \(pixelWidth)x\(pixelHeight) vd=\(displayID) online=\(online) mirror=\(mirrored) registered=\(registered)")
+        guard Self.canRegister(primary: displayID == CGMainDisplayID(), online: online,
+                               mirrored: mirrored, registered: registered) else {
+            Log.error("Virtual mode blocked by display topology")
+            return false
+        }
+        let opts = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        func matches(_ mode: CGDisplayMode) -> Bool {
+            mode.width == pointsW && mode.height == pointsH &&
+            mode.pixelWidth == pixelWidth && mode.pixelHeight == pixelHeight
+        }
+        let available = registered ? CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode] : nil
+        if available?.contains(where: matches) != true {
+            let settings = CGVirtualDisplaySettings()
+            settings.hiDPI = hidpi ? 1 : 0
+            settings.modes = Self.orientations(width: pointsW, height: pointsH).map {
+                CGVirtualDisplayMode(width: UInt($0.width), height: UInt($0.height), refreshRate: refreshHz)
+            }
+            guard display.apply(settings) else { return false }
+            registered = true
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            let modes = CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode] ?? []
+            if let target = modes.first(where: matches) {
+                guard displayID != CGMainDisplayID() else { return false }
+                if CGDisplayIsInMirrorSet(displayID) != 0 {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    continue
+                }
+                if let current = CGDisplayCopyDisplayMode(displayID), matches(current), layout != nil {
+                    return true
+                }
+                var config: CGDisplayConfigRef?
+                guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+                guard displayID != CGMainDisplayID(), CGDisplayIsInMirrorSet(displayID) == 0,
+                      CGConfigureDisplayWithDisplayMode(config, displayID, target, nil) == .success else {
+                    CGCancelDisplayConfiguration(config)
+                    return false
+                }
+                guard CGCompleteDisplayConfiguration(config, .forSession) == .success else { return false }
+                // WindowServer can report the previous mode for a few callbacks.
+                for _ in 0..<30 {
+                    if let m = currentMode, Int(m.pixels.width) == pixelWidth,
+                       Int(m.pixels.height) == pixelHeight, layout != nil {
+                        return true
+                    }
+                    Thread.sleep(forTimeInterval: 0.03)
+                }
+                return false
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return false
+    }
+
+    /// The virtual display exists with a usable mode and is not mirroring.
+    public var isIsolated: Bool {
+        currentMode != nil && CGDisplayIsActive(displayID) != 0 && CGDisplayIsInMirrorSet(displayID) == 0
+    }
+
+    public var currentMode: (points: CGSize, pixels: CGSize)? {
+        guard let mode = CGDisplayCopyDisplayMode(displayID) else { return nil }
+        return (CGSize(width: mode.width, height: mode.height),
+                CGSize(width: mode.pixelWidth, height: mode.pixelHeight))
+    }
+
+}

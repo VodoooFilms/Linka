@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Linka</string>
+    <string name="mode_extend">Extender</string>
+    <string name="mode_control">Trackpad</string>
+    <string name="listen_start">Escuchar en esta red</string>
+    <string name="listen_stop">Dejar de escuchar</string>
+    <string name="scan_qr">Escanear QR de la Mac</string>
+    <string name="status_idle">Abre Linka 2 en la Mac y conecta ambos dispositivos a la misma red.</string>
+</resources>

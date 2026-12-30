@@ -1,0 +1,45 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#09121E" android:id="@+id/streamRoot">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/pad">
+        <SurfaceView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/surfaceView"/>
+        <ImageView android:id="@+id/cursor" android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_cursor" android:visibility="gone" android:importantForAccessibility="no"/>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/connectingText" android:layout_gravity="center" android:layout_marginHorizontal="24dp" android:gravity="center"
+            android:background="@drawable/chip_bg" android:padding="16dp" android:text="Preparando la vista…" android:textColor="#FFFFFF" android:textSize="16sp"/>
+    </FrameLayout>
+    <ImageButton android:id="@+id/handle" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/chip_bg" android:src="@drawable/ic_menu" android:contentDescription="Mostrar controles" android:layout_gravity="top|end" android:layout_marginHorizontal="16dp" android:layout_marginVertical="12dp"/>
+    <app.linka.client.ui.StreamToolbar
+        android:id="@+id/topBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginVertical="12dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="6dp"
+        android:background="@drawable/stream_toolbar">
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/modeToggle"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            app:singleSelection="true"
+            app:selectionRequired="true">
+            <com.google.android.material.button.MaterialButton
+                style="@style/Mode.Stream"
+                android:id="@+id/btnControlStream"
+                android:text="@string/mode_control"/>
+            <com.google.android.material.button.MaterialButton
+                style="@style/Mode.Stream"
+                android:id="@+id/btnExtendStream"
+                android:text="@string/mode_extend"/>
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+        <ImageButton
+            android:id="@+id/closeButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/stream_close"
+            android:src="@drawable/ic_close"
+            android:contentDescription="Desconectar"/>
+    </app.linka.client.ui.StreamToolbar>
+</FrameLayout>

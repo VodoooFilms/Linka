@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/home"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:paddingStart="24dp"
+        android:paddingTop="24dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="32dp">
+
+        <!-- Header shared with the Mac app: 90dp logo, "Linka" 30sp bold below. -->
+        <ImageView
+            android:id="@+id/linka_logo"
+            android:layout_width="90dp"
+            android:layout_height="90dp"
+            android:layout_marginTop="68dp"
+            android:src="@drawable/linka_logo"
+            android:scaleType="fitCenter"
+            android:importantForAccessibility="no"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Linka"
+            android:textSize="30sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"/>
+
+        <ImageView
+            android:id="@+id/modeArt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginVertical="12dp"
+            android:adjustViewBounds="true"
+            android:importantForAccessibility="no"
+            android:visibility="gone"/>
+
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/modeGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="34dp"
+            app:singleSelection="true"
+            app:selectionRequired="true">
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnControl"
+                style="@style/Mode"
+                android:text="@string/mode_control"/>
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnExtend"
+                style="@style/Mode"
+                android:text="@string/mode_extend"/>
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <!-- Full-width Bridge entry, right below the Trackpad/Extender toggle. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/bridgeButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="52dp"
+            android:text="Bridge"
+            android:textColor="#60E6C8"
+            android:textSize="15sp"
+            app:backgroundTint="#172A3D"
+            app:cornerRadius="14dp"
+            app:icon="@drawable/ic_bridge"
+            app:iconGravity="textStart"
+            app:iconPadding="10dp"
+            app:iconTint="#60E6C8"
+            app:strokeWidth="0dp"/>
+
+        <TextView
+            android:id="@+id/modeHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:minLines="3"
+            android:gravity="center_horizontal"
+            android:textSize="15sp"
+            android:textColor="#ABC0D1"
+            android:lineSpacingExtra="3dp"
+            android:visibility="gone"/>
+
+        <TextView
+            android:id="@+id/savedTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="46dp"
+            android:text="Mis Macs"
+            android:textSize="18sp"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"/>
+
+        <LinearLayout
+            android:id="@+id/pairedList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="vertical"/>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scanButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:minHeight="60dp"
+            android:text="@string/scan_qr"
+            android:textSize="16sp"
+            android:paddingHorizontal="12dp"
+            app:icon="@drawable/ic_qr"
+            app:iconGravity="textStart"
+            app:iconPadding="12dp"
+            app:cornerRadius="18dp"/>
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/status_idle"
+            android:accessibilityLiveRegion="polite"
+            android:textSize="14sp"
+            android:textColor="#ABC0D1"
+            android:lineSpacingExtra="3dp"
+            android:gravity="center"
+            android:visibility="gone"/>
+
+        <TextView
+            android:id="@+id/advanced"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Conexión avanzada"
+            android:textSize="14sp"
+            android:padding="14dp"
+            android:textColor="#60E6C8"
+            android:background="?attr/selectableItemBackground"/>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/listenButton"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:visibility="gone"
+            android:text="@string/listen_start"/>
+    </LinearLayout>
+</ScrollView>

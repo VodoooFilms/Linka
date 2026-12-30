@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/bridgeRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#09121E">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="10dp">
+
+        <!-- Header: Back · Bridge · Capture · Clear (+ monitors row when 2+) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bridgeBackButton"
+                style="@style/BridgeAction"
+                android:text="Back"/>
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:text="Bridge"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp"
+                android:textStyle="bold"/>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bridgeCaptureButton"
+                style="@style/BridgeAction.Accent"
+                android:text="Capture"/>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bridgeClearButton"
+                style="@style/BridgeAction"
+                android:layout_marginStart="6dp"
+                android:text="Clear"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/bridgeMonitorRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="end"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bridgeMonitor1"
+                style="@style/BridgeAction.Small"
+                android:text="Monitor 1"/>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bridgeMonitor2"
+                style="@style/BridgeAction.Small"
+                android:layout_marginStart="6dp"
+                android:text="Monitor 2"/>
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:background="#263C50"/>
+
+        <TextView
+            android:id="@+id/bridgeError"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="2dp"
+            android:textColor="#FF6B66"
+            android:textSize="13sp"
+            android:visibility="gone"/>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1">
+
+            <ScrollView
+                android:id="@+id/bridgeScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:fillViewport="false"
+                android:overScrollMode="ifContentScrolls"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp">
+
+                <LinearLayout
+                    android:id="@+id/bridgeFeed"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="8dp"/>
+            </ScrollView>
+
+            <TextView
+                android:id="@+id/bridgeEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:lineSpacingExtra="3dp"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp"
+                android:text="No bridge items yet. Send text, a file, or an image to share it across this local session."
+                android:textColor="#8FA3B3"
+                android:textSize="14sp"/>
+
+            <LinearLayout
+                android:id="@+id/bridgeConnectPanel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="#09121E"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingStart="16dp"
+                android:paddingTop="16dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="16dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/bridgeConnectStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:lineSpacingExtra="3dp"
+                    android:textColor="#D5E3EF"
+                    android:textSize="15sp"/>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/bridgeScanButton"
+                    style="@style/BridgePrimary"
+                    android:layout_marginTop="16dp"
+                    android:text="Escanear QR de la Mac"/>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/bridgeRetryButton"
+                    style="@style/BridgeAction"
+                    android:layout_marginTop="10dp"
+                    android:text="Reconnect"
+                    android:visibility="gone"/>
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Composer: text + Send, then full-width Upload File (25MB max) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/bridgeInput"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/bridge_input_bg"
+                android:hint="Send text locally"
+                android:imeOptions="actionSend"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="#ECF4FA"
+                android:textColorHint="#7A8F9E"
+                android:textSize="15sp"/>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bridgeSendButton"
+                style="@style/BridgePrimary"
+                android:layout_marginStart="8dp"
+                android:text="Send"/>
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/bridgeUploadButton"
+            style="@style/BridgeAction"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="8dp"
+            android:text="Upload File (25MB max)"/>
+    </LinearLayout>
+</FrameLayout>

@@ -2,20 +2,30 @@
 
 <img src="build/linka-logo.png" alt="Linka logo" width="160">
 
-**Turn your phone into a local trackpad for your macOS, Windows, or Linux computer.**
+**Use your Android phone as a second monitor for your Mac or as a trackpad with live remote viewing.**
 
-Linka is a lightweight, open-source desktop app that lets you control your computer from your phone or tablet browser over your local network. Move the mouse, click, scroll, type, and transfer text, images, and small files — no cables, no cloud.
+[Build and pair Linka 2](linka2/) · [Product page](https://www.prompthea.com/projects/linka) · [Linka Classic](#linka-classic)
 
-## Why Linka Exists
+## What’s new in Linka 2
 
-Controlling a desktop from a phone usually means installing a heavy remote-desktop client or sending data through a third-party server. Linka keeps everything on your local network:
+The original browser controller sent input to your computer. The native Android app now receives video from your Mac over local Wi-Fi, too.
 
-- fast, low-latency input over WebSocket
-- QR-based pairing — scan and go
-- local-first: nothing leaves your LAN
-- small packaged app that just does its job
+<img src="linka2/modes.png" alt="Android mode switch for Trackpad and Extender" width="360">
 
-## Current Capabilities
+| Mode | What you see on Android | What your fingers do |
+| --- | --- | --- |
+| Trackpad | A lightweight live preview of the main screen, typically 640 × 360 on a 16∶9 display | Move the Mac pointer, click at its position and scroll |
+| Extend | A separate Mac desktop in portrait or landscape | Tap and drag directly on a window or pinch to zoom |
+
+Drag a chat, a reference document or an AI assistant onto your phone while your main work stays on the Mac. **Bridge** also lets you send text, screenshots and files without starting a display session.
+
+This source preview pairs **Mac 2.3.3** (macOS 14+) with **Android 0.3.13** (Android 8+). The Mac refreshes the full video frame after motion settles to sharpen static text. See the [setup guide](linka2/README.md) for permissions and virtual display limitations.
+
+## Linka Classic
+
+The original phone browser controller for macOS, Windows and Linux remains at the repository root. The following instructions apply to Classic.
+
+### Current Capabilities
 
 - Mouse move, drag, left/right click, and scroll from a phone browser
 - Keyboard input with modifier shortcuts (Ctrl/Cmd/Alt/Option/Shift)
@@ -24,14 +34,14 @@ Controlling a desktop from a phone usually means installing a heavy remote-deskt
 - Local pairing over the same network using QR-based session setup
 - Tray or menu-bar presence to keep the app available
 
-## How It Works
+### How It Works
 
 1. The desktop app starts a local server and shows a pairing QR code.
 2. You scan the QR code with your phone and join the local session.
 3. Your phone becomes a trackpad: touch moves and clicks the desktop cursor.
 4. Bridge flows move local context such as text, screenshots, and small files.
 
-## Platforms
+### Platforms
 
 | Platform | Desktop input | Packaging path | Notes |
 | --- | --- | --- | --- |
@@ -44,7 +54,7 @@ Additional docs:
 - [Architecture](ARCHITECTURE.md)
 - [Linux validation report](docs/linka-linux-report-2026-06-09.md)
 
-## Security And Local-First Principles
+### Security And Local-First Principles
 
 - Linka is designed for trusted local environments only
 - Pairing and reconnect tokens are scoped to the current desktop session
@@ -52,7 +62,7 @@ Additional docs:
 
 Do not expose Linka to public or untrusted networks.
 
-## Developing
+### Developing
 
 ```sh
 npm install
@@ -62,7 +72,7 @@ npm test             # run the test suite
 npm run lint         # typecheck
 ```
 
-## Building
+### Building
 
 Build on the target operating system:
 
@@ -78,10 +88,10 @@ npm run build:linux:deb       # build a Linux Debian package
 
 Linux desktop input currently requires X11. The Linux package includes `xdotool` for mouse and keyboard control.
 
-## Contributing
+### Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution areas and guidelines.
 
-## License
+### License
 
 MIT. See [LICENSE](LICENSE).

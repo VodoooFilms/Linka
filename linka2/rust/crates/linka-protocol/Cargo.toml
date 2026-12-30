@@ -1,0 +1,18 @@
+[package]
+name = "linka-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Linka Protocol v1: wire format, handshake, crypto and mode grants (shared by all hosts)"
+
+[dependencies]
+aes-gcm = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+p256 = { version = "0.13", features = ["ecdh", "std"] }
+getrandom = "0.2"
+sha2 = "0.10"
+
+[dev-dependencies]
+serde_json = "1"
