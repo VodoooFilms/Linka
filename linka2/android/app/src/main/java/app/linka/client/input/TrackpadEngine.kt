@@ -4,14 +4,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/**
- * Turns finger gestures over the reference view into relative-pointer input:
- * one-finger drag moves the (virtual, normalized) cursor, tap clicks where the
- * cursor already is — the finger never teleports the cursor to the touched
- * point. Two fingers scroll. Pure logic, no Android types.
- *
- * Positions are relative to the whole phone surface, including letterbox margins.
- */
+/** Touch inside the preview is absolute. Gestures starting in its margins remain relative. */
 class TrackpadEngine(
     private val sink: Sink,
     private val touchSlopPx: Float = 12f,
@@ -62,9 +55,31 @@ class TrackpadEngine(
         streamH = streamHeight.coerceAtLeast(1).toFloat()
     }
 
+    var direct = false
+        private set
+    private var left = 0f
+    private var top = 0f
+    private var width = 0f
+    private var height = 0f
+
+    fun setPreview(x: Float, y: Float, w: Float, h: Float) {
+        left = x
+        top = y
+        width = w
+        height = h
+    }
+
+    private fun point(x: Float, y: Float) {
+        cursorX = ((x - left) / width).coerceIn(0f, 1f)
+        cursorY = ((y - top) / height).coerceIn(0f, 1f)
+        sink.mouse(ACTION_MOVE, BUTTON_LEFT, cursorX, cursorY)
+    }
+
     fun down(id: Int, x: Float, y: Float, timeMs: Long) {
         if (fingers.isEmpty()) {
             stopMomentum()
+            direct = width > 0 && height > 0 && x >= left && x < left + width && y >= top && y < top + height
+            if (direct) point(x, y)
             gestureStartMs = timeMs
             maxFingers = 0
             moved = false
@@ -100,6 +115,10 @@ class TrackpadEngine(
                     }
                 }
                 if (!moved) return
+                if (direct) {
+                    point(f.x, f.y)
+                    return
+                }
                 val dx = f.x - prev.first
                 val dy = f.y - prev.second
                 val speed = hypot(dx, dy) / dtMs // px per ms

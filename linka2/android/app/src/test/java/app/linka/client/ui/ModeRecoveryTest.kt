@@ -15,4 +15,18 @@ class ModeRecoveryTest {
         assertFalse(resumeTrackpad(3, Proto.APP_EXTEND, Proto.APP_EXTEND))
         assertFalse(resumeTrackpad(2, Proto.APP_EXTEND, Proto.APP_CONTROL))
     }
+
+    @Test fun onlyFailedReturnToExtendScansOnce() {
+        assertTrue(scanForExtend(3, Proto.APP_EXTEND, Proto.APP_CONTROL, true))
+        assertFalse(scanForExtend(3, Proto.APP_EXTEND, null, false))
+        assertFalse(scanForExtend(3, Proto.APP_EXTEND, Proto.APP_EXTEND, false))
+        assertFalse(scanForExtend(3, Proto.APP_CONTROL, Proto.APP_CONTROL, true))
+        assertFalse(scanForExtend(2, Proto.APP_EXTEND, Proto.APP_CONTROL, true))
+        assertFalse(scanForExtend(3, Proto.APP_EXTEND, Proto.APP_CONTROL, false))
+    }
+
+    @Test fun portraitStartupIgnoresFlatAndHorizontalReadings() {
+        for (degrees in listOf(0, 10, 340, 359)) assertTrue(upright(degrees))
+        for (degrees in listOf(-1, 90, 180, 270)) assertFalse(upright(degrees))
+    }
 }

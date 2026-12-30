@@ -1,5 +1,8 @@
 package app.linka.client.ui
 
+import app.linka.client.session.SessionHub
+import app.linka.client.protocol.Proto
+import com.google.android.material.button.MaterialButtonToggleGroup
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -17,6 +20,7 @@ import android.provider.OpenableColumns
 import android.text.TextUtils
 import android.util.LruCache
 import android.view.Gravity
+import android.view.DragEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -223,7 +227,9 @@ class BridgeActivity : AppCompatActivity() {
         updateCaptureButton()
         updateMonitorRow()
         renderFeed()
-        startInitialConnection()
+        setupComposer()
+        setupDropZone()
+        if (intent.getBooleanExtra("stream", false)) attachStream() else startInitialConnection()
     }
 
     override fun onResume() {
@@ -239,8 +245,11 @@ class BridgeActivity : AppCompatActivity() {
         destroyed = true
         connectGeneration++
         activeSession?.let {
-            it.listener = NoOpListener
-            it.close()
+            if (shared) it.bridgeListener = null
+            else {
+                it.listener = NoOpListener
+                it.close()
+            }
         }
         activeSession = null
         if (::feed.isInitialized) feed.wipe()
@@ -334,8 +343,55 @@ class BridgeActivity : AppCompatActivity() {
         }, "linka-bridge-connect").start()
     }
 
-    private fun handleClient(socket: Socket, target: Target, gen: Int) {
-        val sessionRef = arrayOfNulls<LinkaSession>(1)
+    private var shared = false
+
+    private fun setupComposer() {
+        val row = input.parent as LinearLayout
+        val panel = row.parent as LinearLayout
+        panel.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val wide = v.width >= dp(560)
+            if (wide == (uploadButton.parent === row)) return@addOnLayoutChangeListener
+            (uploadButton.parent as LinearLayout).removeView(uploadButton)
+            val target = if (wide) row else panel
+            target.addView(uploadButton, LinearLayout.LayoutParams(if (wide) -2 else -1, dp(48)).apply {
+                if (wide) marginStart = dp(8) else topMargin = dp(8)
+            })
+        }
+    }
+
+    private fun attachStream() {
+        val current = SessionHub.current
+        if (current == null || current.isClosed()) { finish(); return }
+        shared = true
+        activeSession = current
+        connected = true
+        findViewById<View>(R.id.bridgeBackButton).visibility = View.GONE
+        findViewById<View>(R.id.topBar).apply {
+            visibility = View.VISIBLE
+            layoutParams = (layoutParams as LinearLayout.LayoutParams).apply {
+                setMargins(0, 0, 0, dp(4))
+            }
+        }
+        val toggle = findViewById<MaterialButtonToggleGroup>(R.id.modeToggle)
+        toggle.check(R.id.btnBridgeStream)
+        toggle.addOnButtonCheckedListener { _, id, checked ->
+            if (checked && id != R.id.btnBridgeStream) {
+                val mode = if (id == R.id.btnControlStream) Proto.APP_CONTROL else Proto.APP_EXTEND
+                setResult(RESULT_OK, Intent().putExtra("mode", mode))
+                finish()
+            }
+        }
+        findViewById<View>(R.id.closeButton).setOnClickListener {
+            setResult(RESULT_OK, Intent().putExtra("mode", 0))
+            finish()
+        }
+        current.bridgeListener = bridgeEvents(connectGeneration, arrayOf(current), null, null)
+        showConnectState("Sincronizando Bridge…", showScan = false, showRetry = false)
+        current.requestBridgeSync()
+        current.requestBridgeMonitors()
+    }
+
+    private fun bridgeEvents(gen: Int, sessionRef: Array<LinkaSession?>, socket: Socket?, target: Target?): LinkaSession.Listener {
         fun onUi(block: () -> Unit) {
             runOnUiThread {
                 if (destroyed || gen != connectGeneration) return@runOnUiThread
@@ -344,10 +400,11 @@ class BridgeActivity : AppCompatActivity() {
                 block()
             }
         }
-        val listener = object : LinkaSession.Listener {
+        return object : LinkaSession.Listener {
             override fun onSasCode(code: String, confirm: (Boolean) -> Unit) { confirm(false) }
             override fun onReady() {
                 val session = sessionRef[0] ?: return
+                if (socket == null || target == null) return
                 val hostAddress = socket.inetAddress?.hostAddress ?: target.host
                 pairing.setAddress(session.hostId, hostAddress, socket.port)
                 onUi {
@@ -447,6 +504,7 @@ class BridgeActivity : AppCompatActivity() {
             }
             override fun onDisconnected(reason: String) {
                 onUi {
+                    if (shared) { finish(); return@onUi }
                     connecting = false
                     connected = false
                     activeSession = null
@@ -464,6 +522,11 @@ class BridgeActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun handleClient(socket: Socket, target: Target, gen: Int) {
+        val sessionRef = arrayOfNulls<LinkaSession>(1)
+        val listener = bridgeEvents(gen, sessionRef, socket, target)
         val session = LinkaSession(
             socket = socket,
             pairing = pairing,
@@ -588,9 +651,9 @@ class BridgeActivity : AppCompatActivity() {
 
     // MARK: sending (text + upload)
 
-    private fun sendText() {
+    private fun sendText(dropped: String? = null) {
         if (!connected) return
-        val text = input.text?.toString()?.trim().orEmpty()
+        val text = dropped ?: input.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
         clearError()
         val item = BridgeItem(
@@ -608,7 +671,7 @@ class BridgeActivity : AppCompatActivity() {
             return
         }
         val entry = feed.entryFor(item, null)
-        if (sendLocalItem(item, entry)) {
+        if (sendLocalItem(item, entry) && dropped == null) {
             input.setText("")
             sendButton.post { input.requestFocus() }
         }
@@ -642,9 +705,61 @@ class BridgeActivity : AppCompatActivity() {
         return true
     }
 
-    private fun pickFile(uri: Uri) {
+    private fun setupDropZone() {
+        val zone = findViewById<View>(R.id.bridgeDropZone)
+        val highlight = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0x1460E6C8)
+            setStroke(dp(2), 0xFF60E6C8.toInt())
+            cornerRadius = dp(12).toFloat()
+        }
+        zone.setOnDragListener { view, event ->
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> connected && event.clipDescription != null
+                DragEvent.ACTION_DRAG_ENTERED -> { view.foreground = highlight; true }
+                DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> { view.foreground = null; true }
+                DragEvent.ACTION_DROP -> {
+                    view.foreground = null
+                    receiveDrop(event)
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun receiveDrop(event: DragEvent): Boolean {
+        val data = event.clipData ?: return false
+        val target = activeSession ?: return false
+        if (!connected || target.isClosed()) return false
+        clearError()
+        val grant = requestDragAndDropPermissions(event)
         val gen = connectGeneration
-        val target = activeSession ?: return
+        var index = 0
+        // Keep the temporary read grant until the last background read completes.
+        fun next() {
+            if (destroyed || gen != connectGeneration || activeSession !== target ||
+                target.isClosed() || index >= data.itemCount) {
+                grant?.release()
+                return
+            }
+            val item = data.getItemAt(index++)
+            val uri = item.uri
+            if (uri?.scheme == "content") {
+                pickFile(uri, ::next)
+            } else {
+                val text = item.text?.toString() ?: uri?.takeIf {
+                    it.scheme == "https" || it.scheme == "http"
+                }?.toString()
+                if (!text.isNullOrBlank()) sendText(text) else showError("Unsupported drop.")
+                android.os.Handler(mainLooper).post { next() }
+            }
+        }
+        next()
+        return true
+    }
+
+    private fun pickFile(uri: Uri, done: () -> Unit = {}) {
+        val gen = connectGeneration
+        val target = activeSession ?: return done()
         Thread({
             var encoded: ByteArray? = null
             var error: String? = null
@@ -708,12 +823,14 @@ class BridgeActivity : AppCompatActivity() {
             runOnUiThread {
                 if (destroyed || gen != connectGeneration || target !== activeSession) {
                     finalEntry?.file?.delete()
+                    done()
                     return@runOnUiThread
                 }
                 when {
                     finalError != null -> showError(finalError)
                     finalItem != null && finalEntry != null -> sendLocalItem(finalItem, finalEntry, encoded)
                 }
+                done()
             }
         }, "linka-bridge-upload").start()
     }

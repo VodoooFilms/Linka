@@ -1,6 +1,8 @@
 package app.linka.client.ui
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.view.OrientationEventListener
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -94,6 +96,48 @@ class StreamActivity : AppCompatActivity() {
         }
     }
 
+    private var switchingToExtend = false
+    private var waitingForPortrait = false
+    private val posture by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(degrees: Int) {
+                // Start upright even if Trackpad was selected in landscape.
+                // Once held upright the user can freely rotate the device.
+                if (waitingForPortrait && upright(degrees)) followSensor()
+            }
+        }
+    }
+
+    private fun followSensor() {
+        waitingForPortrait = false
+        posture.disable()
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+    }
+
+    private fun orientFor(mode: Int) {
+        if (mode != Proto.APP_CONTROL) {
+            followSensor()
+            return
+        }
+        waitingForPortrait = true
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (hasWindowFocus()) posture.enable()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (waitingForPortrait) posture.enable()
+    }
+
+    private val bridgeLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val next = result.data?.getIntExtra("mode", 0)
+            if (next == 0) finish()
+            else modeToggle.check(if (next == Proto.APP_CONTROL) R.id.btnControlStream else R.id.btnExtendStream)
+        }
+        if (!isFinishing) showBar()
+    }
+
     private val speechLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -132,7 +176,7 @@ class StreamActivity : AppCompatActivity() {
         engine = TrackpadEngine(object : TrackpadEngine.Sink {
             override fun mouse(action: Int, button: Int, nx: Float, ny: Float) {
                 val stream = currentConfig?.scopedId()
-                if (stream == null) session.sendMouse(action, button, nx, ny)
+                if (stream == null || engine.direct) session.sendMouse(action, button, nx, ny)
                 else session.sendRelative(stream, action, button, 0f, 0f)
             }
 
@@ -225,19 +269,30 @@ class StreamActivity : AppCompatActivity() {
 
         val initialMode = session.currentConfig?.appMode ?: profiles.lastMode
         requestedMode = initialMode
+        orientFor(initialMode)
         applyingConfig = true
         modeToggle.check(if (initialMode == Proto.APP_CONTROL) R.id.btnControlStream else R.id.btnExtendStream)
         applyingConfig = false
         modeToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked || applyingConfig) return@addOnButtonCheckedListener
+            if (checkedId == R.id.btnBridgeStream) {
+                cancelGesture()
+                applyingConfig = true
+                modeToggle.check(if (requestedMode == Proto.APP_CONTROL) R.id.btnControlStream else R.id.btnExtendStream)
+                applyingConfig = false
+                bridgeLauncher.launch(Intent(this, BridgeActivity::class.java).putExtra("stream", true))
+                return@addOnButtonCheckedListener
+            }
             val mode = if (checkedId == R.id.btnControlStream) Proto.APP_CONTROL else Proto.APP_EXTEND
             cancelGesture()
+            switchingToExtend = mode == Proto.APP_EXTEND && currentConfig?.appMode == Proto.APP_CONTROL
             requestedMode = mode
             cursor.visibility = View.GONE
             surfaceView.visibility = View.INVISIBLE
             connectingText.text = "Cambiando de modo…"
             connectingText.visibility = View.VISIBLE
             session.requestMode(mode)
+            orientFor(mode)
             showBar()
         }
 
@@ -245,7 +300,6 @@ class StreamActivity : AppCompatActivity() {
         showNotices()
         if (session.isClosed()) { finish(); return }
         showBar()
-        // The launcher is portrait-only. The streaming activity can start in landscape.
         pad.post { announceSize() }
         mainHandler.post(statsRunnable)
     }
@@ -295,6 +349,7 @@ class StreamActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        if (waitingForPortrait) posture.disable()
         if (::engine.isInitialized) {
             cancelGesture()
         }
@@ -318,6 +373,7 @@ class StreamActivity : AppCompatActivity() {
         cancelGesture()
         decoder.resetStream(config.streamId, config.width, config.height)
         currentConfig = config
+        switchingToExtend = false
         surfaceView.visibility = View.VISIBLE
         layoutSurfaceFor(config)
         updateGeometry()
@@ -329,8 +385,15 @@ class StreamActivity : AppCompatActivity() {
     }
 
     private fun showNotices() {
+        if (isFinishing || isDestroyed) return
         val blocked = session.blockingNotice
         if (blocked != null) {
+            if (scanForExtend(blocked.code, requestedMode, currentConfig?.appMode, switchingToExtend)) {
+                switchingToExtend = false
+                setResult(RESULT_RESCAN_EXTEND)
+                finish()
+                return
+            }
             if (resumeTrackpad(blocked.code, requestedMode, currentConfig?.appMode)) {
                 // The checked listener sends exactly one new configuration request.
                 modeToggle.check(R.id.btnControlStream)
@@ -390,6 +453,7 @@ class StreamActivity : AppCompatActivity() {
             return true
         }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (connectingText.visibility == View.VISIBLE || surfaceView.visibility != View.VISIBLE) return true
             mainHandler.removeCallbacks(momentumRunnable)
             hideBar()
         }
@@ -397,6 +461,7 @@ class StreamActivity : AppCompatActivity() {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val pid = ev.getPointerId(0)
+                engine.setPreview(surfaceView.x, surfaceView.y, surfaceView.width.toFloat(), surfaceView.height.toFloat())
                 engine.down(pid, ev.getX(0), ev.getY(0), ev.eventTime)
                 lastPos[pid] = ev.getX(0) to ev.getY(0)
             }
@@ -541,6 +606,7 @@ class StreamActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val RESULT_RESCAN_EXTEND = RESULT_FIRST_USER + 1
         private object NoOpListener : LinkaSession.Listener {
             override fun onSasCode(code: String, confirm: (Boolean) -> Unit) = confirm(false)
             override fun onConfig(config: Config) {}

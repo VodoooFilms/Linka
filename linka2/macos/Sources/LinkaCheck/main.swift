@@ -367,6 +367,10 @@ run("virtual display bootstrap") {
 }
 
 run("virtual profile stability") {
+    let portraitMM = VirtualDisplay.physicalSize(width: 720, height: 1600)
+    let landscapeMM = VirtualDisplay.physicalSize(width: 1600, height: 720)
+    check(abs(portraitMM.width / portraitMM.height - 0.45) < 0.0001, "portrait descriptor keeps phone aspect")
+    check(landscapeMM.width == portraitMM.height && landscapeMM.height == portraitMM.width, "landscape descriptor mirrors dimensions")
     check(VirtualDisplay.startupSize(width:720,height:1600,lastLandscape:true) == (1600,720), "reconnect landscape first")
     check(VirtualDisplay.startupSize(width:1600,height:720,lastLandscape:false) == (720,1600), "reconnect portrait first")
     check(VirtualDisplay.startupSize(width:720,height:1600,lastLandscape:nil) == (720,1600), "new profile follows device")

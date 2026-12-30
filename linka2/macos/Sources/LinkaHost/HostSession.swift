@@ -292,7 +292,8 @@ public final class HostSession {
         case .bridgeSyncReq:
             // The phone opened its Bridge view: this session is now attached
             // and receives every stored item (oldest first) and live updates.
-            guard !bridgeAttached, body.isEmpty else { return }
+            // Bridge can be reopened on the same connection as the active stream.
+            guard body.isEmpty else { return }
             if bridge.attach(device: deviceId) { notifyBridgeChange() }
             bridgeAttached = true
             for item in bridge.snapshot() { sendBridgeItemToClient(item) }
@@ -758,7 +759,7 @@ public final class HostSession {
                             return
                         }
                         mainBeforeAttach = snapshot
-                        let mm = CGSize(width: Double(max(w,h)) * 25.4 / 160, height: Double(min(w,h)) * 25.4 / 160)
+                        let mm = VirtualDisplay.physicalSize(width: w, height: h)
                         let host = store.hostId.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
                         func profile(_ alternate: Bool) -> UInt32 {
                             VirtualDisplay.profileSerial(host: host, main: snapshot.signature, width: w, height: h, alternate: alternate)

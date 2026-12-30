@@ -211,6 +211,10 @@ func bridgeSessionEndToEnd() throws {
           secondItem.content == Data([1, 2, 3, 4]), "sync item 2 is sanitized mac file")
 
     check(client.waitControl(.bridgeReceipt)?.body.isEmpty == true, "sync completion")
+    client.sendWire(Frame(channel: Channel.control.rawValue, type: ControlType.bridgeSyncReq.rawValue), encrypted: true)
+    check(client.waitControl(.bridgeItem)?.body == first.body, "reopen Bridge restores first item")
+    check(client.waitControl(.bridgeItem)?.body == second.body, "reopen Bridge restores second item")
+    check(client.waitControl(.bridgeReceipt)?.body.isEmpty == true, "reopen Bridge completes")
     client.sendWire(Frame(channel: Channel.control.rawValue, type: ControlType.bridgeCaptureReq.rawValue, body: Data([1])), encrypted: true)
     check(client.waitControl(.bridgeCaptureErr) != nil, "invalid capture never defaults to main display")
 

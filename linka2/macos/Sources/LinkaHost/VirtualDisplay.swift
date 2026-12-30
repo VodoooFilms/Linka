@@ -26,6 +26,12 @@ public final class VirtualDisplay {
         return (height, width)
     }
 
+    // Describe the phone's requested axis, independently of the temporary
+    // startup mode WindowServer needs to recover its saved arrangement.
+    public static func physicalSize(width: Int, height: Int) -> CGSize {
+        CGSize(width: Double(width) * 25.4 / 160, height: Double(height) * 25.4 / 160)
+    }
+
     public static func orientations(width: Int, height: Int) -> [CGSize] {
         let first = CGSize(width: width, height: height)
         return width == height ? [first] : [first, CGSize(width: height, height: width)]
@@ -64,6 +70,15 @@ public final class VirtualDisplay {
         guard max(pixelWidth, pixelHeight) <= maxPixels else { return false }
         let scale = hidpi ? 2 : 1
         let pointsW = pixelWidth / scale, pointsH = pixelHeight / scale
+        // A newly created display can report a transient mirror while registering.
+        // Wait on this same object. Never configure a live mirror or the primary.
+        if !registered {
+            for _ in 0..<12 {
+                guard displayID != CGMainDisplayID() else { return false }
+                if CGDisplayIsOnline(displayID) == 0 || CGDisplayIsInMirrorSet(displayID) == 0 { break }
+                Thread.sleep(forTimeInterval: 0.025)
+            }
+        }
         let online = CGDisplayIsOnline(displayID) != 0
         let mirrored = CGDisplayIsInMirrorSet(displayID) != 0
         Log.event("Virtual mode request \(pixelWidth)x\(pixelHeight) vd=\(displayID) online=\(online) mirror=\(mirrored) registered=\(registered)")

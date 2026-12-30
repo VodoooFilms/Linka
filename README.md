@@ -10,11 +10,11 @@
 
 The original browser controller sent input to your computer. The native Android app now receives video from your Mac over local Wi-Fi, too.
 
-<img src="linka2/modes.png" alt="Android mode switch for Trackpad and Extender" width="360">
+Switch between **Trackpad**, **Extender** and **Bridge** from the same toolbar in portrait or landscape. Android 0.4.4 fixes a crash when opening the QR scanner.
 
 | Mode | What you see on Android | What your fingers do |
 | --- | --- | --- |
-| Trackpad | A lightweight live preview of the main screen, typically 640 × 360 on a 16∶9 display | Move the Mac pointer, click at its position and scroll |
+| Trackpad | A lightweight live preview of the main screen, typically 640 × 360 on a 16∶9 display | Tap the image to click, slide in the margins for relative movement and scroll with two fingers |
 | Extender | A separate Mac desktop in portrait or landscape | Tap and drag directly on a window or pinch to zoom |
 
 Drag a chat, a reference document or an AI assistant onto your phone while your main work stays on the Mac. **Bridge** also lets you send text, screenshots and files without starting a display session.
@@ -32,7 +32,7 @@ Drag a chat, a reference document or an AI assistant onto your phone while your 
   </tr>
 </table>
 
-This source preview pairs **Mac 2.4.2** (macOS 14+) with **Android 0.4.0** (Android 8+). The Mac refreshes the full video frame after motion settles to sharpen static text. See the [setup guide](linka2/README.md) for permissions and virtual display limitations.
+This source preview pairs **Mac 2.4.4** (macOS 14+) with **Android 0.4.4** (Android 8+). The Mac refreshes the full video frame after motion settles to sharpen static text. See the [setup guide](linka2/README.md) for permissions and virtual display limitations.
 
 ## Linka Classic
 

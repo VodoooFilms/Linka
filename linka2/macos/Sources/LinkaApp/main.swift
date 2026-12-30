@@ -438,8 +438,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = BridgePanelView(frame: NSRect(x: 0, y: 0, width: 560, height: 720))
         panel.autoresizingMask = [.width, .height]
         panel.onBack = { [weak self] in self?.closeBridge() }
-        panel.onSendText = { [weak self] text in self?.sendLocalText(text) ?? "Linka is closing." }
-        panel.onSendFile = { [weak self] url in self?.sendLocalFile(url) ?? "Linka is closing." }
+        panel.onSendText = { [weak self] text in
+            guard let self else { return "Linka is closing." }
+            return self.sendLocalText(text)
+        }
+        panel.onSendFile = { [weak self] url in
+            guard let self else { return "Linka is closing." }
+            return self.sendLocalFile(url)
+        }
+        panel.onDropImage = { [weak self] data, type in
+            guard let self else { return "Linka is closing." }
+            return self.deliverBridgeItem(kind: .image, filename: "Image." + (type.preferredFilenameExtension ?? "png"),
+                mime: type.preferredMIMEType ?? "image/png", content: data)
+        }
         panel.onCapture = { [weak self] displayID in self?.captureLocalBridge(displayID: displayID) }
         panel.onClear = { [weak self] in self?.clearLocalBridge() }
         bridgePanel = panel
@@ -507,7 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func sendLocalFile(_ url: URL) -> String? {
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        if values?.isRegularFile == false {
+        if values?.isRegularFile != true {
             return "Folders are not supported. Choose a file."
         }
         if let size = values?.fileSize, size > BridgeLimits.maxItemBytes {

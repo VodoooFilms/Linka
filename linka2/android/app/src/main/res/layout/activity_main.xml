@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/homeSafeArea"
+    android:background="#09121E"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <ScrollView
     android:id="@+id/home"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
-    <LinearLayout
+    <LinearLayout android:id="@+id/homeColumns"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -15,6 +20,9 @@
         android:paddingEnd="24dp"
         android:paddingBottom="32dp">
 
+        <LinearLayout android:id="@+id/homeModes" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_horizontal">
         <!-- Header shared with the Mac app: 90dp logo, "Linka" 30sp bold below. -->
         <ImageView
             android:id="@+id/linka_logo"
@@ -53,10 +61,12 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnControl"
                 style="@style/Mode"
+                app:icon="@drawable/ic_trackpad"
                 android:text="@string/mode_control"/>
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnExtend"
                 style="@style/Mode"
+                app:icon="@drawable/ic_monitor"
                 android:text="@string/mode_extend"/>
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
@@ -90,15 +100,20 @@
             android:lineSpacingExtra="3dp"
             android:visibility="gone"/>
 
+        </LinearLayout>
+        <LinearLayout android:id="@+id/homeConnect" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_horizontal">
         <TextView
             android:id="@+id/savedTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="46dp"
-            android:text="Mis Macs"
-            android:textSize="18sp"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold"/>
+            android:text="Mis equipos"
+            android:textSize="13sp"
+            android:textColor="#ABC0D1"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.03"/>
 
         <LinearLayout
             android:id="@+id/pairedList"
@@ -133,25 +148,7 @@
             android:lineSpacingExtra="3dp"
             android:gravity="center"
             android:visibility="gone"/>
-
-        <TextView
-            android:id="@+id/advanced"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Conexión avanzada"
-            android:textSize="14sp"
-            android:padding="14dp"
-            android:textColor="#60E6C8"
-            android:background="?attr/selectableItemBackground"/>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/listenButton"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:visibility="gone"
-            android:text="@string/listen_start"/>
+        </LinearLayout>
     </LinearLayout>
-</ScrollView>
+    </ScrollView>
+</FrameLayout>

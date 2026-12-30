@@ -70,4 +70,28 @@ class TrackpadEngineTest {
         e.cancel()
         assertEquals(listOf(1,2,1,0,2), rec.events.map { it.substringAfter("a=").first().digitToInt() })
     }
+
+    @Test fun previewTapUsesImageCoordinates() {
+        val r = Recorder()
+        val e = engine(r)
+        e.setPreview(0f, 300f, 800f, 400f)
+        e.down(1, 200f, 600f, 0)
+        assertEquals("mouse a=0 b=0 x=0.25 y=0.75", r.events.single())
+        e.up(1, 80)
+        assertEquals(3, r.events.size)
+        assertTrue(r.events.all { it.endsWith("x=0.25 y=0.75") })
+    }
+
+    @Test fun landscapeTracksFingerAndMarginsStayRelative() {
+        val r = Recorder()
+        val e = engine(r)
+        e.setPreview(100f, 0f, 800f, 400f)
+        e.down(1, 20f, 200f, 0)
+        assertTrue(r.events.isEmpty())
+        e.cancel()
+        e.down(2, 500f, 100f, 200)
+        e.move(2, 700f, 200f)
+        e.commitMove(216, mapOf(2 to (500f to 100f)))
+        assertEquals("mouse a=0 b=0 x=0.75 y=0.5", r.events.last())
+    }
 }

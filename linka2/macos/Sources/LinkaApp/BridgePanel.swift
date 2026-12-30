@@ -245,6 +245,8 @@ final class BridgeCardView: FlippedView {
 final class BridgePanelView: FlippedView {
     var onBack: (() -> Void)?
     var onSendText: ((String) -> String?)?
+    var onDropImage: ((Data, UTType) -> String?)?
+    private let dropOutline = CALayer()
     var onSendFile: ((URL) -> String?)?
     var onCapture: ((CGDirectDisplayID?) -> Void)?
     var onClear: (() -> Void)?
@@ -259,7 +261,7 @@ final class BridgePanelView: FlippedView {
     private let scrollView = NSScrollView()
     private let docView = FlippedView()
     private let emptyLabel = NSTextField(wrappingLabelWithString:
-        "No bridge items yet. Send text, a file, or an image to share it across this local session.")
+        "Drop files, photos or text here to share them through Bridge.")
     private let inputBox = NSView()
     private let inputField = NSTextField()
     private let sendButton = NSButton()
@@ -315,6 +317,15 @@ final class BridgePanelView: FlippedView {
         errorLabel.isHidden = true
         addSubview(errorLabel)
 
+        registerForDraggedTypes([.fileURL, .png, .tiff, .string] +
+            NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+        dropOutline.borderColor = bridgeMint.cgColor
+        dropOutline.backgroundColor = bridgeMint.withAlphaComponent(0.08).cgColor
+        dropOutline.borderWidth = 2
+        dropOutline.cornerRadius = 12
+        dropOutline.zPosition = 10
+        dropOutline.isHidden = true
+        layer?.addSublayer(dropOutline)
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
@@ -435,17 +446,88 @@ final class BridgePanelView: FlippedView {
         window?.makeFirstResponder(inputField)
     }
 
+    // Register the panel so the empty label, scroll view and cards share a target.
+    private func dropAllowed(_ sender: NSDraggingInfo) -> Bool {
+        let point = convert(sender.draggingLocation, from: nil)
+        return sender.draggingSourceOperationMask.contains(.copy)
+            && point.y >= headerDivider.frame.maxY && point.y < composerDivider.frame.minY
+            && bounds.contains(point)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let allowed = dropAllowed(sender)
+        dropOutline.isHidden = !allowed
+        return allowed ? .copy : []
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropOutline.isHidden = true }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropOutline.isHidden = true }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dropOutline.isHidden = true
+        guard dropAllowed(sender) else { return false }
+        return receiveDrop(sender.draggingPasteboard)
+    }
+
+    func receiveDrop(_ board: NSPasteboard) -> Bool {
+        showError(nil)
+        let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !files.isEmpty { return sendFiles(files) }
+        if let promises = board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver],
+           !promises.isEmpty {
+            // Photos and other providers export their file only after the drop.
+            for promise in promises {
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+                catch { showError(error.localizedDescription); continue }
+                var remaining = max(1, promise.fileNames.count)
+                promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: .main) { [weak self] url, error in
+                    defer {
+                        remaining -= 1
+                        if remaining == 0 { try? FileManager.default.removeItem(at: folder) }
+                    }
+                    if let error { self?.showError(error.localizedDescription); return }
+                    guard url.resolvingSymlinksInPath().deletingLastPathComponent().path == folder.resolvingSymlinksInPath().path else { return }
+                    _ = self?.sendFiles([url])
+                }
+            }
+            return true
+        }
+        for (format, type) in [(NSPasteboard.PasteboardType.png, UTType.png), (.tiff, .tiff)] {
+            if let data = board.data(forType: format), let send = onDropImage {
+                if let error = send(data, type) { showError(error); return false }
+                return true
+            }
+        }
+        if let text = board.string(forType: .string), !text.isEmpty, let send = onSendText {
+            if let error = send(text) { showError(error); return false }
+            return true
+        }
+        return false
+    }
+
+    private func sendFiles(_ urls: [URL]) -> Bool {
+        guard let send = onSendFile else { return false }
+        var accepted = false
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let error = send(url) { showError(error) } else { accepted = true }
+        }
+        return accepted
+    }
+
     @objc private func uploadTapped() {
         showError(nil)
         guard let window else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.message = "Choose a file to send through Linka Bridge (25MB max)"
         panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .OK, let url = panel.url else { return }
-            if let error = self.onSendFile?(url) { self.showError(error) }
+            guard let self, response == .OK else { return }
+            _ = self.sendFiles(panel.urls)
         }
     }
 
@@ -589,6 +671,7 @@ final class BridgePanelView: FlippedView {
         let feedBottom = rowY - 20
         let feedFrame = NSRect(x: margin, y: feedTop, width: W - margin * 2, height: max(0, feedBottom - feedTop))
         scrollView.frame = feedFrame
+        dropOutline.frame = feedFrame.insetBy(dx: -5, dy: -5)
         layoutFeed(in: feedFrame)
         emptyLabel.isHidden = !items.isEmpty
         if !emptyLabel.isHidden {

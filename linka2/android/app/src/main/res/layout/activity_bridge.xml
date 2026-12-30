@@ -15,6 +15,7 @@
         android:paddingEnd="16dp"
         android:paddingBottom="10dp">
 
+        <include layout="@layout/stream_nav" android:visibility="gone"/>
         <!-- Header: Back · Bridge · Capture · Clear (+ monitors row when 2+) -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -87,6 +88,7 @@
             android:visibility="gone"/>
 
         <FrameLayout
+            android:id="@+id/bridgeDropZone"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_marginTop="4dp"
@@ -120,7 +122,7 @@
                 android:lineSpacingExtra="3dp"
                 android:paddingStart="20dp"
                 android:paddingEnd="20dp"
-                android:text="No bridge items yet. Send text, a file, or an image to share it across this local session."
+                android:text="Drop files, photos or text here to share them through Bridge."
                 android:textColor="#8FA3B3"
                 android:textSize="14sp"/>
 

@@ -48,6 +48,8 @@ class LinkaSession(
      *  never creates a virtual display or capture pipeline just for Bridge. */
     private val autoStream: Boolean = true,
 ) {
+    @Volatile var bridgeListener: Listener? = null
+
     interface Listener {
         /** Block until the user confirms the code, then call [confirm]. */
         fun onSasCode(code: String, confirm: (Boolean) -> Unit)
@@ -250,23 +252,23 @@ class LinkaSession(
                     listener.onNotice(notice)
                 }
                 Proto.T_BRIDGE_ITEM -> try {
-                    listener.onBridgeItem(BridgeItem.decode(body))
+                    (bridgeListener ?: listener).onBridgeItem(BridgeItem.decode(body))
                 } catch (_: Exception) {
                     // Malformed bridge item ignored, like an unknown type.
                 }
-                Proto.T_BRIDGE_RECEIPT -> if (body.isEmpty() || body.size == 16) listener.onBridgeReceipt(body)
-                Proto.T_BRIDGE_CLEAR -> listener.onBridgeClear()
+                Proto.T_BRIDGE_RECEIPT -> if (body.isEmpty() || body.size == 16) (bridgeListener ?: listener).onBridgeReceipt(body)
+                Proto.T_BRIDGE_CLEAR -> (bridgeListener ?: listener).onBridgeClear()
                 Proto.T_BRIDGE_REJECT -> try {
                     val reject = BridgeReject.decode(body)
-                    listener.onBridgeReject(reject.id, reject.message)
+                    (bridgeListener ?: listener).onBridgeReject(reject.id, reject.message)
                 } catch (_: Exception) {}
-                Proto.T_BRIDGE_REMOVE -> if (body.size >= 16) listener.onBridgeRemoved(body.copyOf(16))
-                Proto.T_BRIDGE_CAPTURE_DONE -> listener.onBridgeCaptureDone()
+                Proto.T_BRIDGE_REMOVE -> if (body.size >= 16) (bridgeListener ?: listener).onBridgeRemoved(body.copyOf(16))
+                Proto.T_BRIDGE_CAPTURE_DONE -> (bridgeListener ?: listener).onBridgeCaptureDone()
                 Proto.T_BRIDGE_CAPTURE_ERR -> try {
-                    listener.onBridgeCaptureError(ByteReader(body).str())
+                    (bridgeListener ?: listener).onBridgeCaptureError(ByteReader(body).str())
                 } catch (_: Exception) {}
                 Proto.T_BRIDGE_MONITORS -> try {
-                    listener.onBridgeMonitors(BridgeMonitors.decode(body).displays)
+                    (bridgeListener ?: listener).onBridgeMonitors(BridgeMonitors.decode(body).displays)
                 } catch (_: Exception) {}
                 Proto.T_BYE -> disconnect("bye")
                 Proto.T_AUTH_FAIL -> disconnect("auth fail")
@@ -479,6 +481,7 @@ class LinkaSession(
         }
         try { socket.close() } catch (_: Exception) {}
         if (SessionHub.current === this) SessionHub.current = null
+        bridgeListener?.onDisconnected(reason)
         listener.onDisconnected(reason)
     }
 

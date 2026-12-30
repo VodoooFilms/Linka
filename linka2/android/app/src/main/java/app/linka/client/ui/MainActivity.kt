@@ -1,12 +1,8 @@
 package app.linka.client.ui
 
-import android.content.Context
 import android.graphics.Color
 import android.hardware.display.DisplayManager
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Button
@@ -26,7 +22,6 @@ import app.linka.client.session.LinkaSession
 import app.linka.client.session.SessionHub
 import com.google.android.material.button.MaterialButtonToggleGroup
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
 
 class MainActivity : AppCompatActivity() {
@@ -37,7 +32,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var modeGroup: MaterialButtonToggleGroup
     private lateinit var bridgeButton: Button
-    private lateinit var listenButton: Button
     private lateinit var pairedList: LinearLayout
 
     @Volatile private var connecting = false
@@ -47,19 +41,50 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scan: Button
     private var cameraDenied = false
 
-    @Volatile private var listening = false
-    private var serverSocket: ServerSocket? = null
-    private var acceptThread: Thread? = null
     @Volatile private var activeSession: LinkaSession? = null
     private var streamLaunched = false
 
-    private var nsdManager: NsdManager? = null
-    private var nsdListener: NsdManager.RegistrationListener? = null
+
+    private fun setupHomeColumns() {
+        val columns = findViewById<LinearLayout>(R.id.homeColumns)
+        val modes = findViewById<LinearLayout>(R.id.homeModes)
+        val connect = findViewById<LinearLayout>(R.id.homeConnect)
+        val logo = findViewById<android.view.View>(R.id.linka_logo)
+        var previous: Boolean? = null
+        val home = findViewById<android.view.View>(R.id.home)
+        home.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val usable = v.width - v.paddingLeft - v.paddingRight
+            val wide = usable >= dp(600) && usable > v.height
+            if (previous == wide) return@addOnLayoutChangeListener
+            previous = wide
+            columns.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            columns.gravity = if (wide) android.view.Gravity.CENTER else android.view.Gravity.CENTER_HORIZONTAL
+            columns.setPadding(dp(24),dp(if (wide) 12 else 24),dp(24),dp(if (wide) 24 else 32))
+            listOf(modes, connect).forEachIndexed { index, panel ->
+                panel.layoutParams = LinearLayout.LayoutParams(if (wide) 0 else -1, -2, if (wide) 1f else 0f).apply {
+                    if (wide && index == 1) marginStart = dp(32)
+                }
+            }
+            logo.layoutParams = (logo.layoutParams as LinearLayout.LayoutParams).apply {
+                width = dp(if (wide) 56 else 90)
+                height = width
+                topMargin = dp(if (wide) 0 else 68)
+            }
+            fun spacing(id: Int, margin: Int) {
+                val child = findViewById<android.view.View>(id)
+                child.layoutParams = (child.layoutParams as LinearLayout.LayoutParams).apply { topMargin = dp(margin) }
+            }
+            spacing(R.id.modeGroup, if (wide) 16 else 34)
+            spacing(R.id.savedTitle, if (wide) 0 else 46)
+            home.scrollTo(0,0)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        fitSystemBars(findViewById(R.id.home))
+        setupHomeColumns()
+        fitSystemBars(findViewById(R.id.homeSafeArea), reserveBars = true)
 
         identity = Identity(this)
         pairing = PairingStore(this)
@@ -68,12 +93,10 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         modeGroup = findViewById(R.id.modeGroup)
         bridgeButton = findViewById(R.id.bridgeButton)
-        listenButton = findViewById(R.id.listenButton)
         pairedList = findViewById(R.id.pairedList)
 
         bridgeButton.setOnClickListener {
             if (connecting) return@setOnClickListener
-            if (listening) stopListening()
             startActivity(android.content.Intent(this, BridgeActivity::class.java))
         }
 
@@ -84,22 +107,14 @@ class MainActivity : AppCompatActivity() {
             updateModeHint()
         }
 
-        listenButton.setOnClickListener {
-            if (listening) stopListening() else startListening()
-        }
         scan = findViewById(R.id.scanButton)
         scan.setOnClickListener {
             if (cameraDenied) {
                 startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:$packageName")))
             } else if (!connecting) {
-                stopListening()
                 launchScan()
             }
-        }
-        findViewById<TextView>(R.id.advanced).setOnClickListener {
-            listenButton.visibility = if (listenButton.visibility == android.view.View.VISIBLE)
-                android.view.View.GONE else android.view.View.VISIBLE
         }
         updateModeHint()
         refreshPaired()
@@ -107,13 +122,25 @@ class MainActivity : AppCompatActivity() {
 
     private val streamLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-    ) {
+    ) { result ->
         activeSession?.close()
         activeSession = null
         streamLaunched = false
         setBusy(false)
         refreshPaired()
-        statusText.text = "Sesión cerrada. Toca tu Mac para volver a conectar."
+        if (result.resultCode == StreamActivity.RESULT_RESCAN_EXTEND) {
+            profiles.lastMode = Proto.APP_EXTEND
+            modeGroup.check(R.id.btnExtend)
+            if (!cameraDenied) {
+                android.widget.Toast.makeText(this, "Escanea el QR de la Mac para volver a Extender", android.widget.Toast.LENGTH_SHORT).show()
+                launchScan()
+            } else {
+                statusText.visibility = android.view.View.VISIBLE
+                statusText.text = "Permite la cámara para volver a Extender con el QR."
+            }
+        } else {
+            statusText.text = "Sesión cerrada. Toca tu Mac para volver a conectar."
+        }
     }
 
     override fun onResume() {
@@ -134,7 +161,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateModeHint() {
         val control = profiles.lastMode == Proto.APP_CONTROL
         findViewById<TextView>(R.id.modeHint).text = if (control)
-            "Desliza para mover el cursor. Toca para hacer clic y usa dos dedos para desplazarte."
+            "Toca la imagen para apuntar y hacer clic. Desliza en los márgenes para mover el cursor o usa dos dedos para desplazarte."
         else "Arrastra ventanas desde la Mac. Toca para hacer clic o usa dos dedos para ampliar y mover la vista."
         findViewById<android.widget.ImageView>(R.id.modeArt).setImageResource(
             if (control) R.drawable.art_control else R.drawable.art_extend)
@@ -143,7 +170,6 @@ class MainActivity : AppCompatActivity() {
     private fun setBusy(busy: Boolean) {
         connecting = busy
         scan.isEnabled = !busy
-        listenButton.isEnabled = !busy || listening
         modeGroup.isEnabled = !busy
         bridgeButton.isEnabled = !busy
         for (i in 0 until pairedList.childCount) pairedList.getChildAt(i).isEnabled = !busy
@@ -152,7 +178,6 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         dialing?.close()
         if (!streamLaunched) activeSession?.close()
-        stopListening()
         super.onDestroy()
     }
 
@@ -161,7 +186,7 @@ class MainActivity : AppCompatActivity() {
         val hosts = pairing.pairedHosts()
         findViewById<TextView>(R.id.savedTitle).visibility = if (hosts.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         // No saved Macs: keep the scan button airy under the mode switch
-        // instead of leaving the empty "Mis Macs" header gap.
+        // instead of leaving the empty paired-device header gap.
         (scan.layoutParams as LinearLayout.LayoutParams).topMargin = dp(if (hosts.isEmpty()) 36 else 16)
         for ((name, hostHex) in hosts) {
             val addr = pairing.addressForHostHex(hostHex)
@@ -184,53 +209,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             pairedList.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        }
-    }
-
-    // MARK: listening (Android listens, the Mac connects — PROTOCOL.md §2)
-
-    private fun startListening() {
-        if (listening) return
-        listening = true
-        streamLaunched = false
-        listenButton.text = getString(R.string.listen_stop)
-        statusText.text = "Escuchando en ${localIp()}:${Proto.PORT}… abre Linka en tu Mac"
-        advertise()
-        acceptThread = Thread({ acceptLoop() }, "linka-accept").apply { start() }
-    }
-
-    private fun stopListening() {
-        if (!listening && serverSocket == null) return
-        listening = false
-        try { serverSocket?.close() } catch (_: Exception) {}
-        serverSocket = null
-        unregisterNsd()
-        activeSession?.close()
-        activeSession = null
-        if (!isFinishing && !isDestroyed) {
-            listenButton.text = getString(R.string.listen_start)
-            statusText.text = getString(R.string.status_idle)
-        }
-    }
-
-    private fun acceptLoop() {
-        try {
-            val server = ServerSocket()
-            server.reuseAddress = true
-            server.bind(InetSocketAddress(Proto.PORT))
-            serverSocket = server
-            while (listening) {
-                val socket: Socket = try {
-                    server.accept()
-                } catch (e: Exception) {
-                    break
-                }
-                handleClient(socket)
-            }
-        } catch (e: Exception) {
-            runOnUiThread {
-                if (listening) statusText.text = "No se pudo escuchar: ${e.message}"
-            }
         }
     }
 
@@ -278,7 +256,6 @@ class MainActivity : AppCompatActivity() {
                     setBusy(false)
                     refreshPaired()
                     statusText.text = when {
-                        listening -> "Esperando conexión…"
                         reason == "identity" || reason.contains("auth") -> "No se pudo verificar la Mac. Escanea el QR actual de Linka 2."
                         else -> "Se cerró la conexión. Comprueba que Linka 2 esté abierta en la Mac."
                     }
@@ -335,7 +312,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun connectTo(host: String, port: Int, expected: ByteArray?, token: ByteArray? = null) {
         if (connecting || expected == null) return
-        stopListening()
         setBusy(true)
         statusText.text = "Conectando con tu Mac…"
         val socket = Socket()
@@ -372,51 +348,5 @@ class MainActivity : AppCompatActivity() {
             model = Build.MODEL ?: "Android",
             osVersion = Build.VERSION.RELEASE ?: "",
         )
-    }
-
-    private fun localIp(): String {
-        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val ip = try {
-            wifi?.connectionInfo?.ipAddress ?: 0
-        } catch (_: Exception) {
-            0
-        }
-        if (ip == 0) return "esta red"
-        return "${ip and 0xFF}.${(ip shr 8) and 0xFF}.${(ip shr 16) and 0xFF}.${(ip shr 24) and 0xFF}"
-    }
-
-    private fun advertise() {
-        val nsd = getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
-        nsdManager = nsd
-        val info = NsdServiceInfo().apply {
-            serviceName = "${identity.deviceName} (Linka)"
-            serviceType = Proto.SERVICE_TYPE
-            port = Proto.PORT
-            setAttribute("id", Identity.bytesToHex(identity.deviceId))
-            setAttribute("v", "1")
-        }
-        val listener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(serviceInfo: NsdServiceInfo?) {}
-            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
-                runOnUiThread { statusText.text = "mDNS no disponible (error $errorCode); tu Mac puede conectarse por IP" }
-            }
-            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo?) {}
-            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {}
-        }
-        nsdListener = listener
-        try {
-            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (e: Exception) {
-            statusText.text = "mDNS no disponible; tu Mac puede conectarse por IP"
-        }
-    }
-
-    private fun unregisterNsd() {
-        try {
-            nsdManager?.unregisterService(nsdListener)
-        } catch (_: Exception) {
-        }
-        nsdListener = null
-        nsdManager = null
     }
 }
