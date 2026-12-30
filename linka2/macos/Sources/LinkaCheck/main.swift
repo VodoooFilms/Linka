@@ -283,6 +283,13 @@ run("monitor policy (no physical changes)") {
             bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
             pixels: CGSize(width: 1920, height: 1080), refresh: 60, mirrored: mirrored, online: online)
     }
+    for candidate in [true,false] {
+        check(SavedArrangement.compatible(state(preferred:18),candidates:[candidate]) == candidate, "restore saved axis")
+    }
+    check(SavedArrangement.compatible(state(),candidates:[]) == nil, "no saved match")
+    check(SavedArrangement.compatible(state(),candidates:[true,false]) == nil, "conflicting layouts")
+    check(SavedArrangement.compatible(state(mirrored:true),candidates:[false]) == nil, "no mirrored reconnect")
+    check(SavedArrangement.compatible(state(online:[3,4]),candidates:[true]) == nil, "no additional display")
     check(!state(preferred: 18).allowsCreation, "1920x1080 mode 20 vs default 1280x1024 mode 18")
     check(!state(preferred: nil).allowsCreation, "unknown default fails closed")
     check(!state(mirrored: true).allowsCreation, "no mirrored output")
@@ -357,6 +364,21 @@ run("virtual display bootstrap") {
     check(!VirtualDisplay.canRegister(primary: true, online: false, mirrored: false, registered: false), "protect main even at creation")
     check(!VirtualDisplay.canRegister(primary: false, online: false, mirrored: true, registered: true), "protect previously registered mirror")
     check(VirtualDisplay.canRegister(primary: false, online: true, mirrored: false, registered: true), "allow independent rotation")
+}
+
+run("virtual profile stability") {
+    check(VirtualDisplay.startupSize(width:720,height:1600,lastLandscape:true) == (1600,720), "reconnect landscape first")
+    check(VirtualDisplay.startupSize(width:1600,height:720,lastLandscape:false) == (720,1600), "reconnect portrait first")
+    check(VirtualDisplay.startupSize(width:720,height:1600,lastLandscape:nil) == (720,1600), "new profile follows device")
+    func serial(_ w: Int, _ h: Int, _ alt: Bool, _ mode: ModeSignature = .fullHD) -> UInt32 {
+        VirtualDisplay.profileSerial(host: 123, main: mode, width: w, height: h, alternate: alt)
+    }
+    for alt in [false, true] {
+        let id = serial(720, 1600, alt)
+        check(id != 0 && id != serial(720, 1600, !alt), "distinct recovery profile")
+        check(id != serial(720, 1600, alt, .sxgaFallback), "separate physical resolutions")
+        check((0..<100).allSatisfy { serial($0 % 2 == 0 ? 720 : 1600, $0 % 2 == 0 ? 1600 : 720, alt) == id }, "rotation and reconnect preserve identity")
+    }
 }
 
 run("virtual modes and read-only main display protection") {

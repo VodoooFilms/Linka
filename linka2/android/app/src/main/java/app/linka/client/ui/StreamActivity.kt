@@ -331,6 +331,13 @@ class StreamActivity : AppCompatActivity() {
     private fun showNotices() {
         val blocked = session.blockingNotice
         if (blocked != null) {
+            if (resumeTrackpad(blocked.code, requestedMode, currentConfig?.appMode)) {
+                // The checked listener sends exactly one new configuration request.
+                modeToggle.check(R.id.btnControlStream)
+                Toast.makeText(this, "Extender no disponible. Volviendo a Trackpad.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (blocked.code == 3 && requestedMode == Proto.APP_EXTEND) showBar()
             connectingText.text = blocked.message
             connectingText.visibility = View.VISIBLE
             surfaceView.visibility = View.INVISIBLE

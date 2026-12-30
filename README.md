@@ -19,7 +19,7 @@ The original browser controller sent input to your computer. The native Android 
 
 Drag a chat, a reference document or an AI assistant onto your phone while your main work stays on the Mac. **Bridge** also lets you send text, screenshots and files without starting a display session.
 
-This source preview pairs **Mac 2.3.3** (macOS 14+) with **Android 0.3.13** (Android 8+). The Mac refreshes the full video frame after motion settles to sharpen static text. See the [setup guide](linka2/README.md) for permissions and virtual display limitations.
+This source preview pairs **Mac 2.4.2** (macOS 14+) with **Android 0.4.0** (Android 8+). The Mac refreshes the full video frame after motion settles to sharpen static text. See the [setup guide](linka2/README.md) for permissions and virtual display limitations.
 
 ## Linka Classic
 

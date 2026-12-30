@@ -9,6 +9,23 @@ public final class VirtualDisplay {
     private let display: CGVirtualDisplay
     public let maxPixels: Int
     private var registered = false
+    // Keep a stable identity across rotation and relaunch, but isolate
+    // incompatible screen profiles from old WindowServer configurations.
+    public static func profileSerial(host: UInt32, main: ModeSignature, width: Int, height: Int, alternate: Bool) -> UInt32 {
+        var value = host
+        for n in [main.width, main.height, main.pixelWidth, main.pixelHeight,
+                  min(width, height), max(width, height)] {
+            value = (value ^ UInt32(truncatingIfNeeded: n)) &* 16777619
+        }
+        return max(1, value & 0x7fffffff) | (alternate ? 0x80000000 : 0)
+    }
+
+    // Reconnect in the last verified orientation before following the sensor.
+    public static func startupSize(width: Int, height: Int, lastLandscape: Bool?) -> (Int, Int) {
+        guard let landscape = lastLandscape, landscape != (width > height) else { return (width, height) }
+        return (height, width)
+    }
+
     public static func orientations(width: Int, height: Int) -> [CGSize] {
         let first = CGSize(width: width, height: height)
         return width == height ? [first] : [first, CGSize(width: height, height: width)]

@@ -627,17 +627,22 @@ public final class HostSession {
     private var mainWatchWork: [DispatchWorkItem] = []
     private var userStopped = false
 
+    private var savedOrientation: Bool?
+    private var virtualProfileKey: String?
     private var mainBeforeAttach: MainDisplayGuard?
 
     private func releaseVirtualDisplay(reason: String) {
         virtualDisplay = nil
+        virtualProfileKey = nil
         mainBeforeAttach = nil
         lastLayout = nil
     }
 
     private func verifyMain() -> Bool {
         guard let baseline = mainBeforeAttach, virtualDisplay != nil else { return true }
-        guard !baseline.accepts(.snapshot()) else { return true }
+        let current = MainDisplayGuard.snapshot()
+        guard !baseline.accepts(current) else { return true }
+        Log.event("Extend paused expected=\(baseline.signature.label) observed=\(current?.signature.label ?? "unknown")")
         Log.error("Physical display changed during Extend. Releasing Linka desktop.")
         teardownPipeline()
         releaseVirtualDisplay(reason: "display-protection")
@@ -652,7 +657,9 @@ public final class HostSession {
         for delay in [0.25, 0.9, 2.5] {
             let work = DispatchWorkItem { [weak self] in
                 guard let self, !self.closed, self.generation == token else { return }
-                _ = self.verifyMain()
+                guard self.verifyMain(), delay == 2.5, let key = self.virtualProfileKey,
+                      let vd = self.virtualDisplay, vd.isIsolated, let layout = vd.layout else { return }
+                UserDefaults.standard.set(layout.width > layout.height, forKey: key + ".landscape")
             }
             mainWatchWork.append(work)
             queue.asyncAfter(deadline: .now() + delay, execute: work)
@@ -737,10 +744,28 @@ public final class HostSession {
                         return
                     }
                     if virtualDisplay == nil {
-                        guard let snapshot = MainDisplayGuard.snapshot() else { captureFailed(); return }
+                        // Creating the descriptor alone can trigger a mode switch.
+                        // Reject unsafe topology before any virtual display API.
+                        let safety = DisplaySafety.read()
+                        savedOrientation = safety.flatMap { SavedArrangement.orientation($0,width:w,height:h) }
+                        guard let safety, safety.allowsCreation || savedOrientation != nil,
+                              let snapshot = MainDisplayGuard.snapshot(), snapshot.id == safety.id,
+                              CGDisplayCopyDisplayMode(snapshot.id)?.ioDisplayModeID == safety.mode else {
+                            Log.event("Extend skipped before creation: active=\(safety?.mode ?? -1) default=\(safety?.defaultMode ?? -1)")
+                            userStopped = true
+                            onStatus?(.needsWindow)
+                            sendNotice(code: 3, message: "Extender no está disponible con esta configuración de pantalla. Abre el menú y elige Trackpad.")
+                            return
+                        }
                         mainBeforeAttach = snapshot
-                        let mm = CGSize(width: Double(w) * 25.4 / 160, height: Double(h) * 25.4 / 160)
-                        let serial = store.hostId.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+                        let mm = CGSize(width: Double(max(w,h)) * 25.4 / 160, height: Double(min(w,h)) * 25.4 / 160)
+                        let host = store.hostId.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+                        func profile(_ alternate: Bool) -> UInt32 {
+                            VirtualDisplay.profileSerial(host: host, main: snapshot.signature, width: w, height: h, alternate: alternate)
+                        }
+                        let key = "LinkaVirtualProfile3.\(profile(false))"
+                        virtualProfileKey = key
+                        let serial = host
                         guard let vd = VirtualDisplay(name: "Linka", serial: max(serial, 1), sizeMillimeters: mm, maxPixels: 4096) else {
                             captureFailed(); return
                         }
@@ -751,7 +776,21 @@ public final class HostSession {
                         // A failed bootstrap still leaves a CGVirtualDisplay object.
                         // Retry mode registration instead of repeatedly reading nil.
                         Log.event("Extend link apply \(w)x\(h) vd=\(vd.displayID) main=\(mainBeforeAttach?.signature.label ?? "none")")
-                        let ok = vd.apply(pixelWidth: w, pixelHeight: h, hidpi: min(w,h) >= 1440, refreshHz: 30)
+                        let saved = virtualProfileKey.flatMap { UserDefaults.standard.object(forKey: $0 + ".landscape") as? Bool }
+                        let (firstW, firstH) = VirtualDisplay.startupSize(width: w, height: h, lastLandscape: savedOrientation ?? saved)
+                        Log.event("Extend bootstrap \(firstW)x\(firstH) saved=\(savedOrientation != nil)")
+                        var ok = vd.apply(pixelWidth: firstW, pixelHeight: firstH, hidpi: min(w,h) >= 1440, refreshHz: 30)
+                        if savedOrientation != nil && !ok {
+                            userStopped = true
+                            releaseVirtualDisplay(reason:"saved-layout-failed")
+                            sendNotice(code:3,message:"No se pudo iniciar la pantalla guardada.")
+                            return
+                        }
+                        if ok && firstW != w {
+                            guard verifyMain() else { return }
+                            guard vd.isIsolated else { captureFailed(); return }
+                            ok = vd.apply(pixelWidth: w, pixelHeight: h, hidpi: min(w,h) >= 1440, refreshHz: 30)
+                        }
                         guard verifyMain() else { return }
                         scheduleMainChecks()
                         if !ok && vd.layout == nil {
