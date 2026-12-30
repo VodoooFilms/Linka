@@ -15,7 +15,7 @@ The original browser controller sent input to your computer. The native Android 
 | Mode | What you see on Android | What your fingers do |
 | --- | --- | --- |
 | Trackpad | A lightweight live preview of the main screen, typically 640 × 360 on a 16∶9 display | Move the Mac pointer, click at its position and scroll |
-| Extend | A separate Mac desktop in portrait or landscape | Tap and drag directly on a window or pinch to zoom |
+| Extender | A separate Mac desktop in portrait or landscape | Tap and drag directly on a window or pinch to zoom |
 
 Drag a chat, a reference document or an AI assistant onto your phone while your main work stays on the Mac. **Bridge** also lets you send text, screenshots and files without starting a display session.
 
