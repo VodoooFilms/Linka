@@ -245,7 +245,7 @@ class LinkaSession(
                 Proto.T_NOTICE -> {
                     val notice = Notice.decode(body)
                     when (notice.code) {
-                        2, 3 -> blockingNotice = notice
+                        2, 3, 7 -> blockingNotice = notice
                         5 -> inputNotice = notice.message
                         6 -> return
                     }

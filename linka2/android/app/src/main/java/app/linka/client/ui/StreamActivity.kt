@@ -388,19 +388,26 @@ class StreamActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed) return
         val blocked = session.blockingNotice
         if (blocked != null) {
-            if (scanForExtend(blocked.code, requestedMode, currentConfig?.appMode, switchingToExtend)) {
+            if (extendSetupNotice(blocked.code)) {
+                // Setup is in progress on the Mac. Do not rescan the QR or
+                // fall back to Trackpad; a CONFIG will resume Extend.
                 switchingToExtend = false
-                setResult(RESULT_RESCAN_EXTEND)
-                finish()
-                return
+                if (requestedMode == Proto.APP_EXTEND) showBar()
+            } else {
+                if (scanForExtend(blocked.code, requestedMode, currentConfig?.appMode, switchingToExtend)) {
+                    switchingToExtend = false
+                    setResult(RESULT_RESCAN_EXTEND)
+                    finish()
+                    return
+                }
+                if (resumeTrackpad(blocked.code, requestedMode, currentConfig?.appMode)) {
+                    // The checked listener sends exactly one new configuration request.
+                    modeToggle.check(R.id.btnControlStream)
+                    Toast.makeText(this, "Extender no disponible. Volviendo a Trackpad.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                if (blocked.code == 3 && requestedMode == Proto.APP_EXTEND) showBar()
             }
-            if (resumeTrackpad(blocked.code, requestedMode, currentConfig?.appMode)) {
-                // The checked listener sends exactly one new configuration request.
-                modeToggle.check(R.id.btnControlStream)
-                Toast.makeText(this, "Extender no disponible. Volviendo a Trackpad.", Toast.LENGTH_SHORT).show()
-                return
-            }
-            if (blocked.code == 3 && requestedMode == Proto.APP_EXTEND) showBar()
             connectingText.text = blocked.message
             connectingText.visibility = View.VISIBLE
             surfaceView.visibility = View.INVISIBLE

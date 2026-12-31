@@ -290,7 +290,7 @@ run("monitor policy (no physical changes)") {
     check(SavedArrangement.compatible(state(),candidates:[true,false]) == nil, "conflicting layouts")
     check(SavedArrangement.compatible(state(mirrored:true),candidates:[false]) == nil, "no mirrored reconnect")
     check(SavedArrangement.compatible(state(online:[3,4]),candidates:[true]) == nil, "no additional display")
-    check(!state(preferred: 18).allowsCreation, "1920x1080 mode 20 vs default 1280x1024 mode 18")
+    check(!state(preferred: 18).allowsCreation, "ASM-156FCC 1920x1080 mode 20 vs default 1280x1024 mode 18")
     check(!state(preferred: nil).allowsCreation, "unknown default fails closed")
     check(!state(mirrored: true).allowsCreation, "no mirrored output")
     check(!state(online: [3,5]).allowsCreation, "no ambiguous topology")
@@ -299,6 +299,185 @@ run("monitor policy (no physical changes)") {
     check(!state().accepts(state(online: [3,4], main: 4), virtual: 4), "drop if primary changed")
     check(!state().accepts(state(online: [3,4]), virtual: 3), "never accept main as virtual")
     check(KeyMap.keyCode(hidUsage: 6) == 8 && KeyMap.keyCode(hidUsage: 0x1D) == 6, "C and Z key mapping")
+}
+
+run("saved arrangement parser and orientation matching") {
+    func state(_ mode: Int32 = 20, preferred: Int32? = 18, mirrored: Bool = false,
+               online: Set<UInt32> = [3]) -> DisplaySafety {
+        DisplaySafety(id: 3, mode: mode, defaultMode: preferred,
+            bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            pixels: CGSize(width: 1920, height: 1080), refresh: 60, mirrored: mirrored, online: online)
+    }
+    func info(_ uuid: String, _ w: Double, _ h: Double, _ hz: Double = 30,
+              _ scale: Double = 1, _ x: Double = 0, _ y: Double = 0) -> SavedArrangement.DisplayInfo {
+        SavedArrangement.DisplayInfo(uuid: uuid, width: w, height: h, scale: scale, hz: hz,
+                                     originX: x, originY: y)
+    }
+    let main = info("MAIN", 1920, 1080, 60)
+    let portrait = [SavedArrangement.Config(displays: [main, info("VD", 720, 1600, 30, 1, 1920, 185)])]
+    let landscape = [SavedArrangement.Config(displays: [main, info("VD", 1600, 720, 30, 1, 1920, 0)])]
+    check(SavedArrangement.orientation(state: state(), mainUUID: "MAIN", configs: portrait,
+                                       width: 720, height: 1600) == false, "saved portrait pair")
+    check(SavedArrangement.orientation(state: state(), mainUUID: "MAIN", configs: landscape,
+                                       width: 720, height: 1600) == true, "saved landscape pair")
+    let overlapping = [SavedArrangement.Config(displays: [main, info("VD", 720, 1600, 30, 1, 100, 0)])]
+    check(SavedArrangement.orientation(state: state(), mainUUID: "MAIN", configs: overlapping,
+                                       width: 720, height: 1600) == nil, "reject overlapping display")
+    let mirroredOther = [SavedArrangement.Config(displays: [main, info("VD", 720, 1600, 30, 1, 1920, 0),
+                                                            info("EXTRA", 100, 100, 60, 1, 0, 0)])]
+    check(SavedArrangement.orientation(state: state(), mainUUID: "MAIN", configs: mirroredOther,
+                                       width: 720, height: 1600) == nil, "require exactly two displays")
+    check(SavedArrangement.orientation(state: state(online: [3, 4]), mainUUID: "MAIN", configs: portrait,
+                                       width: 720, height: 1600) == nil, "saved orientation requires lone main")
+    check(SavedArrangement.orientation(state: state(mirrored: true), mainUUID: "MAIN", configs: portrait,
+                                       width: 720, height: 1600) == nil, "no saved orientation while mirrored")
+    check(SavedArrangement.orientation(state: state(), mainUUID: "MAIN", configs: portrait + landscape,
+                                       width: 720, height: 1600) == nil, "conflicting saved orientation")
+    let hiDPI = [SavedArrangement.Config(displays: [main, info("VD", 800, 1280, 30, 1, 1920, 0)])]
+    check(SavedArrangement.orientation(state: state(), mainUUID: "MAIN", configs: hiDPI,
+                                       width: 1600, height: 2560) == false, "HiDPI saved layout uses mode points")
+
+    let raw: [String: Any] = ["DisplayAnyUserSets": ["Configs": [
+        ["DisplayConfig": [
+            ["UUID": "MAIN", "CurrentInfo": ["Wide": 1920, "High": 1080, "Scale": 1, "Hz": 60,
+                                             "OriginX": 0, "OriginY": 0]],
+            ["UUID": "VD", "CurrentInfo": ["Wide": 720, "High": 1600, "Scale": 1, "Hz": 30,
+                                           "OriginX": 1920, "OriginY": 185]],
+        ]],
+        ["DisplayConfig": [["UUID": "BROKEN"]]],
+    ]]]
+    let data = try! PropertyListSerialization.data(fromPropertyList: raw, format: .xml, options: 0)
+    let parsed = SavedArrangement.parse(data)
+    check(parsed?.count == 2 && parsed?[0].displays.count == 2 && parsed?[1].displays.isEmpty == true,
+          "parse WindowServer configs")
+    check(parsed?[1].valid == false && parsed?[0].valid == true,
+          "malformed display entry invalidates only its config")
+    check(parsed?[0].displays[0].uuid == "MAIN" && parsed?[0].displays[1].originY == 185,
+          "parse display frame fields")
+    let partial: [String: Any] = ["DisplayAnyUserSets": ["Configs": [["DisplayConfig": [
+        ["UUID": "MAIN", "CurrentInfo": ["Wide": 1920, "High": 1080, "Scale": 1, "Hz": 60,
+                                         "OriginX": 0, "OriginY": 0]],
+        ["UUID": "BROKEN"],
+    ]]]]]
+    let partialData = try! PropertyListSerialization.data(fromPropertyList: partial, format: .xml, options: 0)
+    let partialConfigs = SavedArrangement.parse(partialData)
+    check(partialConfigs?.first?.valid == false && partialConfigs?.first?.displays.count == 1,
+          "retain sanitized config while marking it invalid")
+    check(VirtualDisplay.logicalSize(pixelWidth: 1600, pixelHeight: 2560) == (800, 1280), "HiDPI mode points")
+    check(VirtualDisplay.logicalSize(pixelWidth: 720, pixelHeight: 1600) == (720, 1600), "phone mode points")
+}
+
+run("guided Extend setup eligibility and verification") {
+    func state(_ mode: Int32 = 20, preferred: Int32? = 18, mirrored: Bool = false,
+               online: Set<UInt32> = [3], bounds: CGRect = CGRect(x: 0, y: 0, width: 1920, height: 1080),
+               pixels: CGSize = CGSize(width: 1920, height: 1080)) -> DisplaySafety {
+        DisplaySafety(id: 3, mode: mode, defaultMode: preferred, bounds: bounds, pixels: pixels,
+                      refresh: 60, mirrored: mirrored, online: online)
+    }
+    let base = state()
+    let plan = ExtendSetupPlan.make(from: base, host: 0, width: 720, height: 1600)
+    check(plan != nil, "offer setup on single non-default 1x main display")
+    if let plan {
+        check(plan.modeID == 20 && plan.baseline == ModeSignature(width: 1920, height: 1080,
+              pixelWidth: 1920, pixelHeight: 1080, refresh: 60), "capture baseline mode")
+        check(plan.offer.mainLabel == "1920×1080" && plan.offer.mainRefreshHz == 60, "offer shows baseline")
+        check(plan.offer.linkaWidth == 720 && plan.offer.linkaHeight == 1600, "offer shows phone size")
+        check(plan.spec == VirtualDisplaySpec.linka(host: 0, width: 720, height: 1600), "shared descriptor spec")
+        check(plan.spec.name == "Linka" && plan.spec.serial == 1 && plan.spec.maxPixels == 4096
+              && !plan.spec.hiDPI && plan.spec.refreshHz == 30, "descriptor matches normal Extend")
+        check(plan.spec.sizeMillimeters == VirtualDisplay.physicalSize(width: 720, height: 1600),
+              "descriptor physical size")
+    }
+    check(ExtendSetupPlan.make(from: state(18), host: 1, width: 720, height: 1600) == nil,
+          "no setup when main is already default")
+    check(ExtendSetupPlan.make(from: state(preferred: nil), host: 1, width: 720, height: 1600) == nil,
+          "unknown default fails closed")
+    check(ExtendSetupPlan.make(from: state(mirrored: true), host: 1, width: 720, height: 1600) == nil,
+          "no setup while mirrored")
+    check(ExtendSetupPlan.make(from: state(online: [3, 5]), host: 1, width: 720, height: 1600) == nil,
+          "no setup with another display")
+    check(ExtendSetupPlan.make(from: state(pixels: CGSize(width: 960, height: 540)), host: 1,
+                               width: 720, height: 1600) == nil, "no setup with scaled main display")
+    check(ExtendSetupPlan.make(from: state(bounds: CGRect(x: 10, y: 0, width: 1920, height: 1080)),
+                               host: 1, width: 720, height: 1600) == nil, "no setup with shifted main origin")
+    check(ExtendSetupPlan.make(from: base, host: 1, width: 5000, height: 1600) == nil,
+          "oversized mode rejected")
+    let hiDPI = ExtendSetupPlan.make(from: base, host: 7, width: 1600, height: 2560)
+    check(hiDPI?.spec.hiDPI == true && hiDPI?.spec.serial == 7, "HiDPI descriptor uses same threshold")
+
+    guard let portraitPlan = plan else { return }
+    func info(_ uuid: String, _ w: Double, _ h: Double, _ hz: Double = 30,
+              _ x: Double = 0, _ y: Double = 0) -> SavedArrangement.DisplayInfo {
+        SavedArrangement.DisplayInfo(uuid: uuid, width: w, height: h, scale: 1, hz: hz,
+                                     originX: x, originY: y)
+    }
+    let mainInfo = info("MAIN", 1920, 1080, 60)
+    let portraitConfig = [SavedArrangement.Config(displays: [mainInfo, info("VD", 720, 1600, 30, 1920, 185)])]
+    let landscapeConfig = [SavedArrangement.Config(displays: [mainInfo, info("VD", 1600, 720, 30, 1920, 0)])]
+    let setupState = state(online: [3, 4])
+    func evaluate(_ configs: [SavedArrangement.Config], safety: DisplaySafety = setupState,
+                  isolated: Bool = true, virtualID: UInt32 = 4,
+                  mainUUID: String = "MAIN", virtualUUID: String = "VD") -> ExtendSetupEvaluation {
+        ExtendSetup.evaluate(state: safety, configs: configs, mainUUID: mainUUID,
+                             virtualUUID: virtualUUID, virtualID: virtualID,
+                             virtualIsolated: isolated, plan: portraitPlan)
+    }
+    check(evaluate(portraitConfig) == .ready(landscape: false), "portrait saved pair ready")
+    check(evaluate(landscapeConfig) == .ready(landscape: true), "landscape saved pair ready")
+    check(evaluate(portraitConfig, safety: state(18, online: [3, 4])) == .waiting,
+          "wait until main baseline restored")
+    check(evaluate(portraitConfig, safety: state(online: [3])) == .waiting,
+          "wait until temporary display online")
+    check(evaluate(portraitConfig, safety: state(online: [3, 4, 5])) == .waiting,
+          "wait with extra display")
+    check(evaluate(portraitConfig, safety: state(mirrored: true, online: [3, 4])) == .waiting,
+          "wait while mirrored")
+    check(evaluate(portraitConfig, isolated: false) == .waiting, "wait while temporary display isolated false")
+    check(evaluate(portraitConfig, virtualID: 3) == .waiting, "virtual can never be main")
+    check(evaluate([]) == .waiting, "wait for saved config")
+    check(evaluate(portraitConfig + landscapeConfig) == .ambiguous, "conflicting matches are ambiguous")
+    let overlapping = [SavedArrangement.Config(displays: [mainInfo, info("VD", 720, 1600, 30, 100, 0)])]
+    check(evaluate(overlapping) == .waiting, "overlap not ready")
+    let wrongHz = [SavedArrangement.Config(displays: [mainInfo, info("VD", 720, 1600, 60, 1920, 0)])]
+    check(evaluate(wrongHz) == .waiting, "temporary display must be 30 Hz")
+    let wrongMainOrigin = [SavedArrangement.Config(displays: [info("MAIN", 1920, 1080, 60, 10, 0),
+                                                             info("VD", 720, 1600, 30, 1920, 0)])]
+    check(evaluate(wrongMainOrigin) == .waiting, "saved main origin must be zero")
+    check(evaluate(portraitConfig, virtualUUID: "OTHER") == .waiting, "saved virtual UUID must match")
+    check(evaluate(portraitConfig, mainUUID: "OTHER") == .waiting, "saved main UUID must match")
+    let wrongMainHz = [SavedArrangement.Config(displays: [info("MAIN", 1920, 1080, 59, 0, 0),
+                                                          info("VD", 720, 1600, 30, 1920, 0)])]
+    check(evaluate(wrongMainHz) == .waiting, "saved main refresh must match baseline")
+    let scaledMain = [SavedArrangement.Config(displays: [
+        SavedArrangement.DisplayInfo(uuid: "MAIN", width: 1920, height: 1080, scale: 2, hz: 60,
+                                     originX: 0, originY: 0),
+        info("VD", 720, 1600, 30, 1920, 0)])]
+    check(evaluate(scaledMain) == .waiting, "saved main must be 1x baseline")
+    guard let landscapePlan = ExtendSetupPlan.make(from: base, host: 0, width: 1600, height: 720) else {
+        check(false, "landscape setup plan")
+        return
+    }
+    let landscapeState = state(online: [3, 4])
+    let landscapeSaved = [SavedArrangement.Config(displays: [mainInfo, info("VD", 1600, 720, 30, 1920, 0)])]
+    check(ExtendSetup.evaluate(state: landscapeState, configs: landscapeSaved, mainUUID: "MAIN",
+                               virtualUUID: "VD", virtualID: 4, virtualIsolated: true,
+                               plan: landscapePlan) == .ready(landscape: true),
+          "landscape setup plan matches landscape saved pair")
+    check(ExtendSetup.evaluate(state: landscapeState, configs: portraitConfig, mainUUID: "MAIN",
+                               virtualUUID: "VD", virtualID: 4, virtualIsolated: true,
+                               plan: landscapePlan) == .ready(landscape: false),
+          "same saved display may rotate in macOS")
+    let wrongSize = [SavedArrangement.Config(displays: [mainInfo, info("VD", 800, 1280, 30, 1920, 0)])]
+    check(ExtendSetup.evaluate(state: landscapeState, configs: wrongSize, mainUUID: "MAIN",
+                               virtualUUID: "VD", virtualID: 4, virtualIsolated: true,
+                               plan: landscapePlan) == .waiting,
+          "saved virtual display must match requested mode size")
+    let extraDisplay = [SavedArrangement.Config(displays: [mainInfo, info("VD", 1600, 720, 30, 1920, 0),
+                                                           info("EXTRA", 100, 100, 60, 0, 1000)])]
+    check(ExtendSetup.evaluate(state: landscapeState, configs: extraDisplay, mainUUID: "MAIN",
+                               virtualUUID: "VD", virtualID: 4, virtualIsolated: true,
+                               plan: landscapePlan) == .waiting,
+          "saved arrangement must contain exactly main and setup display")
 }
 
 // MARK: - Profile store

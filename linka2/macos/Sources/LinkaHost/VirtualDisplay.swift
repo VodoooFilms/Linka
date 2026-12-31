@@ -2,6 +2,28 @@ import CoreGraphics
 import CVirtualDisplay
 import Foundation
 
+/// Shared descriptor and mode parameters for every Linka virtual display.
+/// Guided setup and normal Extend must use the same spec so macOS gives them
+/// the same display identity and can reuse the saved arrangement.
+public struct VirtualDisplaySpec: Equatable {
+    public let name: String
+    public let serial: UInt32
+    public let sizeMillimeters: CGSize
+    public let maxPixels: Int
+    public let hiDPI: Bool
+    public let refreshHz: Double
+
+    public static func linka(host: UInt32, width: Int, height: Int) -> VirtualDisplaySpec {
+        VirtualDisplaySpec(
+            name: "Linka",
+            serial: max(host, 1),
+            sizeMillimeters: VirtualDisplay.physicalSize(width: width, height: height),
+            maxPixels: 4096,
+            hiDPI: VirtualDisplay.usesHiDPI(pixelWidth: width, pixelHeight: height),
+            refreshHz: 30)
+    }
+}
+
 /// An extra desktop created with CoreGraphics' CGVirtualDisplay (Mode 1).
 /// Exists while this object lives; the OS removes it when we go away.
 public final class VirtualDisplay {
@@ -37,6 +59,16 @@ public final class VirtualDisplay {
         return width == height ? [first] : [first, CGSize(width: height, height: width)]
     }
 
+    public static func usesHiDPI(pixelWidth: Int, pixelHeight: Int) -> Bool {
+        min(pixelWidth, pixelHeight) >= 1440
+    }
+
+    /// Desktop points registered for a pixel-sized desktop (mode points).
+    public static func logicalSize(pixelWidth: Int, pixelHeight: Int) -> (width: Int, height: Int) {
+        let scale = usesHiDPI(pixelWidth: pixelWidth, pixelHeight: pixelHeight) ? 2 : 1
+        return (pixelWidth / scale, pixelHeight / scale)
+    }
+
     // Before the first mode is registered the new object may have no topology.
     // Only its own settings can bootstrap it. Global transactions always need
     // a non-mirrored target, even on first activation.
@@ -63,6 +95,11 @@ public final class VirtualDisplay {
         display = d
         displayID = d.displayID
         self.maxPixels = maxPixels
+    }
+
+    public convenience init?(spec: VirtualDisplaySpec) {
+        self.init(name: spec.name, serial: spec.serial, sizeMillimeters: spec.sizeMillimeters,
+                  maxPixels: spec.maxPixels)
     }
 
     /// Register both axes once. Rotation selects a mode on this display only.

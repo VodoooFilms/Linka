@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var homeView: NSView!
     private var bridgePanel: BridgePanelView?
     private var bridgeOpen = false
+    private var setupPanel: ExtendSetupPanel!
+    private var setupState: ExtendSetupState = .idle
 
     private var qrBox: NSBox!
     private var qrView: NSImageView!
@@ -207,6 +209,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codeStack.translatesAutoresizingMaskIntoConstraints = false
         body.addSubview(codeStack)
 
+        // Guided Extend setup panel (hidden unless the host asks for it).
+        let setupPanel = ExtendSetupPanel()
+        self.setupPanel = setupPanel
+        setupPanel.onPrimary = { [weak self] in self?.setupPrimaryTapped() }
+        setupPanel.onSecondary = { [weak self] in self?.setupSecondaryTapped() }
+        body.addSubview(setupPanel)
+
         NSLayoutConstraint.activate([
             qrBox.widthAnchor.constraint(equalToConstant: 260),
             qrBox.heightAnchor.constraint(equalToConstant: 260),
@@ -218,6 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             row.centerYAnchor.constraint(equalTo: body.centerYAnchor),
             codeStack.centerXAnchor.constraint(equalTo: body.centerXAnchor),
             codeStack.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+            setupPanel.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            setupPanel.centerYAnchor.constraint(equalTo: body.centerYAnchor),
         ])
 
         _ = body
@@ -229,8 +240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // Offscreen render for visual checks:
-    //   Linka --preview out.png [--connected] [--bridge]
-    func renderPreview(to path: String, connected: Bool, bridge: Bool = false) {
+    //   Linka --preview out.png [--connected] [--bridge] [--setup] [--setup-waiting]
+    func renderPreview(to path: String, connected: Bool, bridge: Bool = false, setupPreview: String? = nil) {
         buildWindow(show: false)
         if bridge {
             ensureBridgePanel()
@@ -246,6 +257,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.setItems(previewBridgeItems())
                 panel.layoutSubtreeIfNeeded()
             }
+        } else if let setupPreview {
+            qrBox.isHidden = true
+            statusRow.isHidden = true
+            let offer = ExtendSetupOffer(mainWidth: 1920, mainHeight: 1080, mainRefreshHz: 60,
+                                         linkaWidth: 720, linkaHeight: 1600)
+            setupPanel.update(setupPreview == "waiting" ? .waiting(offer) : .needed(offer))
         } else if connected {
             qrBox.isHidden = true
             showStatus("Connected", color: linkaGreen)
@@ -316,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let confirm = pendingConfirm
         pendingConfirm = nil
         codeStack.isHidden = true
-        if session != nil { statusRow?.isHidden = false }
+        if session != nil && setupState == .idle { statusRow?.isHidden = false }
         confirm?(ok)
     }
 
@@ -325,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showStatus(_ text: String, color: NSColor) {
         statusLabel?.stringValue = text
         statusDot?.layer?.backgroundColor = color.cgColor
-        statusRow?.isHidden = false
+        statusRow?.isHidden = setupState != .idle || pendingConfirm != nil
     }
 
     private func refresh() {
@@ -337,6 +354,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         qrBox?.isHidden = session != nil
         if session == nil {
             statusRow?.isHidden = true
+            setupPanel?.isHidden = true
+        } else if pendingConfirm != nil {
+            statusRow?.isHidden = true
+            setupPanel?.isHidden = true
+        } else if setupState != .idle {
+            statusRow?.isHidden = true
+            setupPanel?.isHidden = false
+        } else {
+            setupPanel?.isHidden = true
+            statusRow?.isHidden = false
+        }
+    }
+
+    private func applyExtendSetupState(_ state: ExtendSetupState, openDisplays: Bool = true) {
+        let wasWaiting: Bool
+        if case .waiting = setupState { wasWaiting = true } else { wasWaiting = false }
+        setupState = state
+        setupPanel?.update(state)
+        switch state {
+        case .idle:
+            if session != nil && pendingConfirm == nil {
+                statusRow?.isHidden = false
+            } else {
+                statusRow?.isHidden = true
+            }
+        default:
+            setupPanel?.isHidden = false
+            statusRow?.isHidden = true
+            codeStack?.isHidden = true
+        }
+        if openDisplays, case .waiting = state, !wasWaiting {
+            openDisplaysSettings()
+        }
+    }
+
+    @objc private func setupPrimaryTapped() {
+        switch setupState {
+        case .needed, .failed:
+            session?.startExtendSetup()
+        case .waiting:
+            openDisplaysSettings()
+        default:
+            break
+        }
+    }
+
+    @objc private func setupSecondaryTapped() {
+        switch setupState {
+        case .needed, .failed:
+            session?.useTrackpadInstead()
+        case .waiting:
+            session?.cancelExtendSetup()
+        default:
+            break
+        }
+    }
+
+    private func openDisplaysSettings() {
+        for identifier in ["com.apple.Displays-Settings.extension", "com.apple.preference.displays"] {
+            if let url = URL(string: "x-apple.systempreferences:\(identifier)"), NSWorkspace.shared.open(url) {
+                return
+            }
         }
     }
 
@@ -396,15 +475,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session = active
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.setupState = .idle
+            self.setupPanel?.update(.idle)
             self.qrBox?.isHidden = true
             if self.pendingConfirm == nil {
                 self.showStatus("Connected", color: linkaGreen)
             }
         }
-        active.onStatus = { [weak self] state in
-            guard let self else { return }
+        active.onStatus = { [weak self, weak active] state in
+            guard let self, let active, self.session === active else { return }
             DispatchQueue.main.async {
-                guard self.pendingConfirm == nil else { return }
+                guard self.session === active, self.pendingConfirm == nil else { return }
                 switch state {
                 case .trackpad, .extended(_), .sharingWindow, .needsWindow:
                     self.showStatus("Connected", color: linkaGreen)
@@ -417,13 +498,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        active.onExtendSetup = { [weak self, weak active] state in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                guard let active, self.session === active else { return }
+                self.applyExtendSetupState(state)
+            }
+        }
         active.onBridgeChange = { [weak self] in
             self?.refreshBridgePanel()
         }
-        active.onClose = { [weak self] in
+        active.onClose = { [weak self, weak active] in
             guard let self else { return }
             DispatchQueue.main.async {
+                guard let active, self.session === active else { return }
                 self.session = nil
+                self.applyExtendSetupState(.idle, openDisplays: false)
                 self.rotateQRToken()
                 self.refresh()
             }
@@ -643,8 +733,10 @@ if let flag = arguments.firstIndex(of: "--preview"), flag + 1 < arguments.count 
     let previewApp = NSApplication.shared
     previewApp.setActivationPolicy(.prohibited)
     let preview = AppDelegate()
+    let setupPreview: String? = arguments.contains("--setup-waiting") ? "waiting"
+        : (arguments.contains("--setup") ? "needed" : nil)
     preview.renderPreview(to: arguments[flag + 1], connected: arguments.contains("--connected"),
-                          bridge: arguments.contains("--bridge"))
+                          bridge: arguments.contains("--bridge"), setupPreview: setupPreview)
     exit(0)
 }
 

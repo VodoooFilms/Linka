@@ -18,12 +18,34 @@ public final class HostSession {
     private let store: ProfileStore
     private let bridge: BridgeStore
     private var virtualDisplay: VirtualDisplay?
+    private var setupDisplay: VirtualDisplay?
+    private var setupPlan: ExtendSetupPlan?
+    private var setupOffer: ExtendSetupOffer?
+    private var setupPollWork: DispatchWorkItem?
+    private var setupToken: UUID?
+    private var setupDeadline: Date?
+    private var pendingSetupSize: (width: Int, height: Int)?
+    /// Descriptor size whose saved arrangement was just created. The retry
+    /// must recreate the same virtual display identity before following phone
+    /// rotation on the live display.
+    private var setupSavedSize: (width: Int, height: Int)?
+    private var setupState: ExtendSetupState = .idle
     private let confirmSas: SasConfirmer
     private let queue = DispatchQueue(label: "linka.session")
     public var onClose: (() -> Void)?
     /// Fired on the main queue whenever the shared Bridge feed changes
     /// (Mac-originated, phone-originated, eviction or clear).
     public var onBridgeChange: (() -> Void)?
+    /// Fired on the main queue with the guided Extend setup state.
+    public var onExtendSetup: ((ExtendSetupState) -> Void)?
+
+    private var hostSerial: UInt32 {
+        store.hostId.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+    }
+
+    private var hiddenDisplayID: CGDirectDisplayID? {
+        setupDisplay?.displayID ?? virtualDisplay?.displayID
+    }
 
     private var splitter = FrameSplitter()
     private var handshake: HostHandshake
@@ -438,7 +460,7 @@ public final class HostSession {
             failBridgeCapture("Capture already in progress.", notifyClient: notifyClient, completion: completion)
             return
         }
-        let excluded = virtualDisplay?.displayID
+        let excluded = hiddenDisplayID
         let displays = Screenshot.onlineDisplays(excluding: excluded)
         if let requested = displayID, !displays.contains(where: { $0.id == requested }) {
             failBridgeCapture("No screen source was available.", notifyClient: notifyClient, completion: completion)
@@ -506,7 +528,7 @@ public final class HostSession {
     }
 
     private func sendBridgeMonitors() {
-        let displays = Screenshot.onlineDisplays(excluding: virtualDisplay?.displayID)
+        let displays = Screenshot.onlineDisplays(excluding: hiddenDisplayID)
         let payload = BridgeMonitors(displays: displays.map {
             BridgeMonitors.Display(id: $0.id, label: $0.label)
         })
@@ -692,6 +714,12 @@ public final class HostSession {
 
     private func configure(_ req: ConfigReq, force: Bool = false) {
         guard !closed, handshakeDone, !awaitingPair, let info = deviceInfo else { return }
+        if req.appMode != .extend {
+            cancelExtendSetup(reason: "mode-switch", notifyPhone: false)
+            setupSavedSize = nil
+        } else if setupState != .idle {
+            return
+        }
         if !force, lastRequest?.encode() == req.encode() {
             // DEVICE_INFO handles orientation independently of duplicate mode requests.
             requestKeyframe()
@@ -736,7 +764,9 @@ public final class HostSession {
                 grant.useVirtualDisplay = false
                 status = .sharingWindow
             } else {
-                let (w, h) = orientation.size(width: grant.width, height: grant.height)
+                let requested = orientation.size(width: grant.width, height: grant.height)
+                let savedDescriptor = setupSavedSize
+                let (w, h) = savedDescriptor ?? requested
                 if grant.useVirtualDisplay {
                     guard screenOK else {
                         waitingForScreen = true
@@ -744,30 +774,39 @@ public final class HostSession {
                         sendNotice(code: 2, message: "Activa Grabación de pantalla en Linka 2 en la Mac. El enlace sigue activo.")
                         return
                     }
+                    let hidpi = VirtualDisplay.usesHiDPI(pixelWidth: w, pixelHeight: h)
+                    let refreshHz: Double = 30
                     if virtualDisplay == nil {
                         // Creating the descriptor alone can trigger a mode switch.
                         // Reject unsafe topology before any virtual display API.
                         let safety = DisplaySafety.read()
                         savedOrientation = safety.flatMap { SavedArrangement.orientation($0,width:w,height:h) }
-                        guard let safety, safety.allowsCreation || savedOrientation != nil,
-                              let snapshot = MainDisplayGuard.snapshot(), snapshot.id == safety.id,
-                              CGDisplayCopyDisplayMode(snapshot.id)?.ioDisplayModeID == safety.mode else {
-                            Log.event("Extend skipped before creation: active=\(safety?.mode ?? -1) default=\(safety?.defaultMode ?? -1)")
-                            userStopped = true
-                            onStatus?(.needsWindow)
-                            sendNotice(code: 3, message: "Extender no está disponible con esta configuración de pantalla. Abre el menú y elige Trackpad.")
+                        let snapshot = MainDisplayGuard.snapshot()
+                        let snapshotMode = snapshot.flatMap { CGDisplayCopyDisplayMode($0.id)?.ioDisplayModeID }
+                        let displayMatches = safety != nil && snapshot != nil && snapshot?.id == safety?.id
+                            && snapshotMode == safety?.mode
+                        guard let safety, displayMatches, let snapshot,
+                              safety.allowsCreation || savedOrientation != nil else {
+                            if displayMatches, let safety,
+                               let plan = ExtendSetupPlan.make(from: safety, host: hostSerial,
+                                                               width: w, height: h) {
+                                offerExtendSetup(plan)
+                            } else {
+                                clearExtendSetupState()
+                                setupSavedSize = nil
+                                Log.event("Extend skipped before creation: active=\(safety?.mode ?? -1) default=\(safety?.defaultMode ?? -1)")
+                                userStopped = true
+                                onStatus?(.needsWindow)
+                                sendNotice(code: 3, message: "Extender no está disponible con esta configuración de pantalla. Abre el menú y elige Trackpad.")
+                            }
                             return
                         }
                         mainBeforeAttach = snapshot
-                        let mm = VirtualDisplay.physicalSize(width: w, height: h)
-                        let host = store.hostId.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
-                        func profile(_ alternate: Bool) -> UInt32 {
-                            VirtualDisplay.profileSerial(host: host, main: snapshot.signature, width: w, height: h, alternate: alternate)
-                        }
-                        let key = "LinkaVirtualProfile3.\(profile(false))"
-                        virtualProfileKey = key
-                        let serial = host
-                        guard let vd = VirtualDisplay(name: "Linka", serial: max(serial, 1), sizeMillimeters: mm, maxPixels: 4096) else {
+                        let spec = VirtualDisplaySpec.linka(host: hostSerial, width: w, height: h)
+                        let profile = VirtualDisplay.profileSerial(host: hostSerial, main: snapshot.signature,
+                                                                   width: w, height: h, alternate: false)
+                        virtualProfileKey = "LinkaVirtualProfile3.\(profile)"
+                        guard let vd = VirtualDisplay(spec: spec) else {
                             captureFailed(); return
                         }
                         virtualDisplay = vd
@@ -780,7 +819,7 @@ public final class HostSession {
                         let saved = virtualProfileKey.flatMap { UserDefaults.standard.object(forKey: $0 + ".landscape") as? Bool }
                         let (firstW, firstH) = VirtualDisplay.startupSize(width: w, height: h, lastLandscape: savedOrientation ?? saved)
                         Log.event("Extend bootstrap \(firstW)x\(firstH) saved=\(savedOrientation != nil)")
-                        var ok = vd.apply(pixelWidth: firstW, pixelHeight: firstH, hidpi: min(w,h) >= 1440, refreshHz: 30)
+                        var ok = vd.apply(pixelWidth: firstW, pixelHeight: firstH, hidpi: hidpi, refreshHz: refreshHz)
                         if savedOrientation != nil && !ok {
                             userStopped = true
                             releaseVirtualDisplay(reason:"saved-layout-failed")
@@ -790,7 +829,7 @@ public final class HostSession {
                         if ok && firstW != w {
                             guard verifyMain() else { return }
                             guard vd.isIsolated else { captureFailed(); return }
-                            ok = vd.apply(pixelWidth: w, pixelHeight: h, hidpi: min(w,h) >= 1440, refreshHz: 30)
+                            ok = vd.apply(pixelWidth: w, pixelHeight: h, hidpi: hidpi, refreshHz: refreshHz)
                         }
                         guard verifyMain() else { return }
                         scheduleMainChecks()
@@ -807,16 +846,31 @@ public final class HostSession {
                             // A change in System Settings wins over an in-flight sensor update.
                             orientation = .system
                         } else if orientation != .system && ModeGrants.needsRotation(mode: currentMode, owned: true,
-                                      current: (layout.width, layout.height), phone: (w,h)) {
+                                      current: (layout.width, layout.height), phone: requested) {
                             let swapped = layout.angle % 180 != 0
                             Log.event("Extend rotate apply \(swapped ? h : w)x\(swapped ? w : h) vd=\(vd.displayID) main=\(mainBeforeAttach?.signature.label ?? "none")")
                             _ = vd.apply(pixelWidth: swapped ? h : w, pixelHeight: swapped ? w : h,
-                                         hidpi: min(w,h) >= 1440, refreshHz: 30)
+                                         hidpi: hidpi, refreshHz: refreshHz)
                             guard verifyMain() else { return }
                             scheduleMainChecks()
                         }
                     }
-                    if let vd = virtualDisplay, let layout = vd.layout, max(layout.width, layout.height) <= 3840 {
+                    if let vd = virtualDisplay, var layout = vd.layout, max(layout.width, layout.height) <= 3840 {
+                        if savedDescriptor != nil {
+                            setupSavedSize = nil
+                            if orientation != .system && ModeGrants.needsRotation(
+                                mode: currentMode, owned: true,
+                                current: (layout.width, layout.height), phone: requested) {
+                                let swapped = layout.angle % 180 != 0
+                                Log.event("Extend rotate apply \(swapped ? requested.1 : requested.0)x\(swapped ? requested.0 : requested.1) vd=\(vd.displayID) main=\(mainBeforeAttach?.signature.label ?? "none")")
+                                _ = vd.apply(pixelWidth: swapped ? requested.1 : requested.0,
+                                             pixelHeight: swapped ? requested.0 : requested.1,
+                                             hidpi: hidpi, refreshHz: refreshHz)
+                                guard verifyMain() else { return }
+                                scheduleMainChecks()
+                                if let updated = vd.layout { layout = updated }
+                            }
+                        }
                         lastLayout = layout
                         onOrientation?(orientation)
                         targetID = vd.displayID
@@ -925,6 +979,266 @@ public final class HostSession {
         blockedExtension = true
         onStatus?(.needsWindow)
         sendNotice(code: 3, message: "Extensión bloqueada para proteger la resolución. En Linka 2 en la Mac, elige una ventana para verla aquí.")
+    }
+
+    // MARK: - Guided Extend setup
+    // Explicit consent on the Mac, then a temporary Linka display only.
+    // Physical display configuration is never written by Linka.
+
+    private func setExtendSetupState(_ state: ExtendSetupState) {
+        guard setupState != state else { return }
+        setupState = state
+        let callback = onExtendSetup
+        DispatchQueue.main.async { callback?(state) }
+    }
+
+    private func stopExtendSetupResources() {
+        setupPollWork?.cancel()
+        setupPollWork = nil
+        setupToken = nil
+        setupDisplay = nil
+        setupDeadline = nil
+        setupPlan = nil
+    }
+
+    private func clearExtendSetupState() {
+        stopExtendSetupResources()
+        setupOffer = nil
+        pendingSetupSize = nil
+        setExtendSetupState(.idle)
+    }
+
+    private func offerExtendSetup(_ plan: ExtendSetupPlan) {
+        stopExtendSetupResources()
+        setupSavedSize = nil
+        setupOffer = plan.offer
+        pendingSetupSize = (plan.width, plan.height)
+        userStopped = true
+        setExtendSetupState(.needed(plan.offer))
+        onStatus?(.needsWindow)
+        sendNotice(code: 7, message: "Extender necesita una configuración única en la Mac. Pulsa «Set up Extender» en Linka 2.")
+        Log.event("Extend setup offered main=\(plan.offer.mainLabel) phone=\(plan.width)x\(plan.height)")
+    }
+
+    private func failExtendSetup(_ offer: ExtendSetupOffer, error: String, notice: String) {
+        guard !closed else { return }
+        stopExtendSetupResources()
+        setupOffer = offer
+        pendingSetupSize = (offer.linkaWidth, offer.linkaHeight)
+        userStopped = true
+        setExtendSetupState(.failed(offer, error))
+        onStatus?(.needsWindow)
+        sendNotice(code: 7, message: notice)
+        Log.error("Extend setup failed: \(error)")
+    }
+
+    private func extendRequestSize(_ req: ConfigReq) -> (width: Int, height: Int)? {
+        guard let info = deviceInfo else { return nil }
+        let main = CGDisplayBounds(CGMainDisplayID())
+        guard !main.isEmpty else { return nil }
+        let env = HostEnvironment(virtualDisplayAvailable: true,
+                                  mainDisplayPoints: (Double(main.width), Double(main.height)))
+        let grant = ModeGrants.grant(req: req, info: info, env: env, streamId: streamId &+ 1)
+        guard grant.useVirtualDisplay else { return nil }
+        return orientation.size(width: grant.width, height: grant.height)
+    }
+
+    public func startExtendSetup() {
+        queue.async { [weak self] in self?.beginExtendSetup() }
+    }
+
+    private func beginExtendSetup() {
+        guard !closed, handshakeDone, !awaitingPair, let req = lastRequest,
+              req.appMode == .extend, currentMode == .extend else { return }
+        let offer: ExtendSetupOffer
+        switch setupState {
+        case .needed(let value), .failed(let value, _): offer = value
+        default: return
+        }
+        guard let size = pendingSetupSize ?? extendRequestSize(req) else {
+            failExtendSetup(offer, error: "Extend isn't ready on this display.",
+                            notice: "Extender no está disponible con esta configuración de pantalla.")
+            return
+        }
+        guard let safety = DisplaySafety.read(), let snapshot = MainDisplayGuard.snapshot(),
+              snapshot.id == safety.id,
+              CGDisplayCopyDisplayMode(snapshot.id)?.ioDisplayModeID == safety.mode else {
+            failExtendSetup(offer, error: "Couldn't read the main display. Try again.",
+                            notice: "No se pudo leer la pantalla principal. Revisa Pantallas y vuelve a intentarlo.")
+            return
+        }
+        let saved = SavedArrangement.orientation(safety, width: size.width, height: size.height)
+        if safety.allowsCreation || saved != nil {
+            clearExtendSetupState()
+            userStopped = false
+            configure(req, force: true)
+            return
+        }
+        guard let plan = ExtendSetupPlan.make(from: safety, host: hostSerial,
+                                              width: size.width, height: size.height) else {
+            failExtendSetup(offer, error: "Display changed. Use a single main display at 1×.",
+                            notice: "La configuración de pantalla cambió. Usa una sola pantalla principal sin escalado y vuelve a intentarlo.")
+            return
+        }
+        stopExtendSetupResources()
+        setupSavedSize = nil
+        setupOffer = plan.offer
+        setupPlan = plan
+        pendingSetupSize = (plan.width, plan.height)
+        let token = UUID()
+        setupToken = token
+        setExtendSetupState(.preparing(plan.offer))
+        sendNotice(code: 7, message: "Preparando la pantalla temporal en la Mac…")
+        Log.event("Extend setup start main=\(plan.baseline.label) phone=\(plan.width)x\(plan.height)")
+        guard let vd = VirtualDisplay(spec: plan.spec) else {
+            failExtendSetup(plan.offer, error: "Couldn't create the temporary display.",
+                            notice: "No se pudo crear la pantalla temporal en la Mac. Vuelve a intentarlo.")
+            return
+        }
+        setupDisplay = vd
+        let active = vd.apply(pixelWidth: plan.width, pixelHeight: plan.height,
+                              hidpi: plan.spec.hiDPI, refreshHz: plan.spec.refreshHz)
+        guard active, vd.isIsolated else {
+            failExtendSetup(plan.offer, error: "macOS didn't activate the temporary display.",
+                            notice: "macOS no activó la pantalla temporal. Revisa Pantallas y vuelve a intentarlo.")
+            return
+        }
+        guard !closed, setupToken == token else { return }
+        Log.event("Extend setup display ready vd=\(vd.displayID) main=\(plan.baseline.label) phone=\(plan.width)x\(plan.height)")
+        setExtendSetupState(.waiting(plan.offer))
+        sendNotice(code: 7, message: "En la Mac, en Ajustes > Pantallas, restaura \(plan.offer.mainLabel) y coloca Linka como pantalla separada. La conexión sigue activa.")
+        setupDeadline = Date().addingTimeInterval(180)
+        scheduleExtendSetupPoll(token: token, delay: 0.5)
+    }
+
+    private func scheduleExtendSetupPoll(token: UUID, delay: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in self?.pollExtendSetup(token: token) }
+        setupPollWork = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func pollExtendSetup(token: UUID) {
+        guard !closed, setupToken == token, case .waiting(let offer) = setupState,
+              let plan = setupPlan, let vd = setupDisplay else { return }
+        if let deadline = setupDeadline, Date() >= deadline {
+            failExtendSetup(offer,
+                error: "No saved layout detected. Restore \(offer.mainLabel) and arrange Linka separately.",
+                notice: "No se detectó una disposición guardada. Restaura \(offer.mainLabel), coloca Linka como pantalla separada y vuelve a intentarlo.")
+            return
+        }
+        guard let safety = DisplaySafety.read(),
+              let mainUUID = SavedArrangement.uuidString(for: safety.id),
+              let virtualUUID = SavedArrangement.uuidString(for: vd.displayID),
+              let configs = SavedArrangement.loadConfigs() else {
+            scheduleExtendSetupPoll(token: token, delay: 0.75)
+            return
+        }
+        let virtualReady = vd.isIsolated && CGDisplayIsOnline(vd.displayID) != 0
+            && CGDisplayIsInMirrorSet(vd.displayID) == 0
+        let result = ExtendSetup.evaluate(state: safety, configs: configs, mainUUID: mainUUID,
+            virtualUUID: virtualUUID, virtualID: vd.displayID, virtualIsolated: virtualReady, plan: plan)
+        switch result {
+        case .waiting:
+            scheduleExtendSetupPoll(token: token, delay: 0.75)
+        case .ambiguous:
+            failExtendSetup(offer,
+                error: "More than one layout matched. Move Linka in Displays.",
+                notice: "macOS guardó más de una disposición compatible. Mueve Linka en Pantallas y vuelve a intentarlo.")
+        case .ready(let landscape):
+            finishExtendSetup(plan: plan, landscape: landscape, token: token)
+        }
+    }
+
+    private func finishExtendSetup(plan: ExtendSetupPlan, landscape: Bool, token: UUID) {
+        guard !closed, setupToken == token else { return }
+        setupPollWork?.cancel()
+        setupPollWork = nil
+        setupDisplay = nil
+        setupPlan = nil
+        setupDeadline = nil
+        let finishToken = UUID()
+        setupToken = finishToken
+        setupOffer = plan.offer
+        setupSavedSize = (plan.width, plan.height)
+        Log.event("Extend setup saved orientation=\(landscape ? "landscape" : "portrait") main=\(plan.offer.mainLabel)")
+        setExtendSetupState(.finishing(plan.offer))
+        sendNotice(code: 7, message: "Disposición guardada. Iniciando Extender…")
+        waitForSetupDisplayRelease(plan: plan, token: finishToken, attempt: 0)
+    }
+
+    private func waitForSetupDisplayRelease(plan: ExtendSetupPlan, token: UUID, attempt: Int) {
+        guard !closed, setupToken == token else { return }
+        let ready = DisplaySafety.read().map { safety in
+            safety.id == plan.mainID && safety.mode == plan.modeID
+                && safety.online == [safety.id] && !safety.mirrored
+                && safety.bounds == plan.bounds && safety.pixels == plan.pixels
+                && abs(safety.refresh - plan.baseline.refresh) < 0.1
+        } ?? false
+        if ready {
+            guard let req = lastRequest, req.appMode == .extend else {
+                failExtendSetup(plan.offer, error: "Extend ended before setup finished.",
+                                notice: "Extender se detuvo antes de terminar la configuración.")
+                return
+            }
+            setupToken = nil
+            setupOffer = nil
+            pendingSetupSize = nil
+            userStopped = false
+            setExtendSetupState(.idle)
+            configure(req, force: true)
+            return
+        }
+        if attempt >= 24 {
+            failExtendSetup(plan.offer,
+                error: "Main display didn't return to \(plan.offer.mainLabel). Set it in Displays and try again.",
+                notice: "La pantalla principal no volvió a \(plan.offer.mainLabel). Revísala en Pantallas y vuelve a intentarlo.")
+            return
+        }
+        queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.waitForSetupDisplayRelease(plan: plan, token: token, attempt: attempt + 1)
+        }
+    }
+
+    public func cancelExtendSetup() {
+        queue.async { [weak self] in self?.cancelExtendSetup(reason: "user", notifyPhone: true) }
+    }
+
+    public func useTrackpadInstead() {
+        queue.async { [weak self] in
+            guard let self, !self.closed, self.lastRequest?.appMode == .extend else { return }
+            self.cancelExtendSetup(reason: "use-trackpad", notifyPhone: false)
+            self.send(Frame(channel: Channel.control.rawValue, type: ControlType.modeSet.rawValue,
+                            body: Data([AppMode.controlView.rawValue])))
+        }
+    }
+
+    private func cancelExtendSetup(reason: String, notifyPhone: Bool) {
+        let offer = setupOffer
+        let hadState = setupState != .idle || offer != nil || setupDisplay != nil || setupPlan != nil
+        guard hadState else { return }
+        stopExtendSetupResources()
+        if reason == "mode-switch" || reason == "use-trackpad" || reason == "teardown" {
+            setupOffer = nil
+            pendingSetupSize = nil
+            setupSavedSize = nil
+            setExtendSetupState(.idle)
+            return
+        }
+        if let offer {
+            setupOffer = offer
+            pendingSetupSize = (offer.linkaWidth, offer.linkaHeight)
+            userStopped = true
+            setExtendSetupState(.needed(offer))
+            onStatus?(.needsWindow)
+            if notifyPhone {
+                sendNotice(code: 3, message: "Extender sigue bloqueado. Abre Linka 2 en la Mac para configurarlo o elige Trackpad.")
+            }
+        } else {
+            setupOffer = nil
+            pendingSetupSize = nil
+            setExtendSetupState(.idle)
+        }
+        Log.event("Extend setup cancelled reason=\(reason)")
     }
 
     private func captureFailed() {
@@ -1136,6 +1450,8 @@ public final class HostSession {
     private func teardown() {
         guard !closed else { return }
         closed = true
+        cancelExtendSetup(reason: "teardown", notifyPhone: false)
+        setupSavedSize = nil
         pingWork?.cancel(); cursorWork?.cancel(); idleWork?.cancel()
         teardownPipeline()
         releaseVirtualDisplay(reason: "teardown")

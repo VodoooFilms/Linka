@@ -72,7 +72,7 @@ new `CONFIG` + new `stream_id` + keyframe, same session.
 | 0x14 | PING / 0x15 PONG | both | u32 seq, u64 sender_time_us (PONG echoes) — 1 s cadence, 10 s silence = BYE(error) |
 | 0x16 | STATS | C→H | u32 frames_decoded, u32 frames_dropped, u32 avg_decode_us, u32 rtt_us, u32 bytes_received (per second) |
 | 0x17 | KEYFRAME_REQ | C→H | empty |
-| 0x18 | NOTICE | H→C | u16 code (1 software encoder, 2 capture permission missing, 3 extension blocked, 4 resolution clamped, 5 input permission status, 6 pairing saved), str message |
+| 0x18 | NOTICE | H→C | u16 code (1 software encoder, 2 capture permission missing, 3 extension blocked, 4 resolution clamped, 5 input permission status, 6 pairing saved, 7 guided Extend setup waiting), str message |
 | 0x19 | CLIPBOARD | both | str mime (text/plain), blob data ≤16 MiB |
 | 0x1A | BYE | both | u8 reason (0 user, 1 shutdown, 2 error) |
 | 0x1B | BRIDGE_ITEM | both | bytes[16] id, u8 source (0 phone, 1 pc), u8 kind (0 text, 1 image, 2 file), u64 timestamp_ms, str filename, str mime, blob content ≤25 MiB |
@@ -165,6 +165,7 @@ or starts capture.
 ## 6. Mode grants (host logic)
 
 - Extend (0) uses the independent virtual desktop at up to 30 fps and a 3840 px edge limit. An unavailable virtual desktop stops capture without automatic mirroring. A user-selected window sets host_caps bit 4. A change of phone orientation sends DEVICE_INFO and can trigger a new CONFIG on an owned virtual display in automatic mode. A change in macOS display settings overrides sensor rotation until automatic mode is selected again or the session ends.
+- On a Mac whose main display is not on its default mode and has no compatible saved arrangement, the host may offer a one-time guided setup on the Mac. NOTICE code 7 reports progress/blocking instructions while the temporary Linka display is set up. Receivers must treat code 7 as a blocking wait: show its message, keep the session open, and do not rescan the QR or switch modes automatically. A later CONFIG resumes Extend; code 3 keeps its existing blocked/fallback behavior.
 - ControlView (1) fits the main aspect inside 640 px at up to 15 fps, 420 kb/s by default, with a client cursor. A missing capture permission can leave the input session active.
 
 ## 7. Versioning
